@@ -1,29 +1,29 @@
 # migrations/
 
-本目录维护 Dexter 的 PostgreSQL schema，是空库初始化和 sqlc 生成的 schema 来源。
+This directory holds Dexter's PostgreSQL schema: the source for initializing an empty database and the schema sqlc generates from.
 
-## 目录职责
+## What goes where
 
-| 路径 | 用途 | 自动执行 |
+| Path | Purpose | Run automatically |
 | --- | --- | --- |
-| `NNN_description.sql` | 按编号排列的 schema SQL，供空库初始化和 sqlc 读取 | `make init-sql` |
-| `seed/` | 可选的系统种子数据 | 否 |
-| `upgrades/` | 已部署数据库的一次性升级、回填或修复脚本 | 否 |
+| `NNN_description.sql` | Numbered schema SQL, read when initializing an empty database and by sqlc | `make init-sql` |
+| `seed/` | Optional system seed data | No |
+| `upgrades/` | One-off upgrade, backfill or repair scripts for deployed databases | No |
 
-`scripts/init_sql.py` 只读取 `migrations/` 顶层的 `*.sql`，不会递归执行 `seed/` 或
-`upgrades/`。`sqlc.yaml` 同样只读取顶层 SQL。
+`scripts/init_sql.py` reads only the `*.sql` at the top level of `migrations/`; it does not recurse into `seed/` or
+`upgrades/`. `sqlc.yaml` likewise reads only the top-level SQL.
 
-## 当前 schema
+## Current schema
 
-一张表一个文件（连同它的索引、触发器和注释），按编号顺序执行：
+One table per file (with its indexes, triggers and comments), run in numeric order:
 
-| 文件 | 对象 | 说明 |
+| File | Objects | Description |
 | --- | --- | --- |
-| `001_init.sql` | `users`、`update_updated_at_column()` | 钱包用户以及更新时间触发器函数 |
-| `002_passkeys.sql` | `passkeys` | 用户注册的 passkey（WebAuthn 凭证） |
-| `003_api_keys.sql` | `api_keys` | 用户创建的 API Key（程序访问用的凭证） |
+| `001_init.sql` | `users`, `update_updated_at_column()` | Wallet users, and the trigger function that maintains update times |
+| `002_passkeys.sql` | `passkeys` | Passkeys registered by users (WebAuthn credentials) |
+| `003_api_keys.sql` | `api_keys` | API keys created by users (credentials for programmatic access) |
 
-主要关系：
+Main relations:
 
 ```text
 users
@@ -31,26 +31,26 @@ users
   └── api_keys.user_id  (ON DELETE CASCADE)
 ```
 
-- 主键都是应用层生成的 UUIDv7（`UUID` 类型）。
-- `users.wallet_address` 是钱包用户的唯一标识。
-- `passkeys.credential_id` 是 WebAuthn 凭证 ID（唯一，登录时按它查）；`passkeys.credential` 是凭证记录（公钥、签名计数器、标志位）的 JSON，
-  由应用层整体读写，数据库不解析。
-- `api_keys.key` 是可公开发送的 Key 标识；API Secret 只保存 bcrypt 哈希
-  `secret_hash`，不得保存明文。
-- 删除用户会级联删除其 passkey 和 API Key。
+- Every primary key is a UUIDv7 generated in the application (`UUID` type).
+- `users.wallet_address` uniquely identifies a wallet user.
+- `passkeys.credential_id` is the WebAuthn credential ID (unique; sign-in looks credentials up by it); `passkeys.credential` is the credential record (public key, signature counter, flags) as JSON,
+  read and written whole by the application and never parsed by the database.
+- `api_keys.key` is the key identifier, safe to send in the open; the API secret is stored only as a bcrypt hash,
+  `secret_hash`, and never in plain text.
+- Deleting a user cascades to their passkeys and API keys.
 
-## 初始化空库
+## Initializing an empty database
 
-`make init-sql` 按文件名字典序执行顶层 SQL，并为 `psql` 设置
-`ON_ERROR_STOP=1`。需要本机已安装 PostgreSQL client。
+`make init-sql` runs the top-level SQL in lexicographic file-name order and sets
+`ON_ERROR_STOP=1` for `psql`. It needs the PostgreSQL client installed locally.
 
-优先使用连接字符串：
+Prefer a connection string:
 
 ```bash
 DATABASE_URL="postgres://postgres:password@localhost:5432/dexter_db?sslmode=disable" make init-sql
 ```
 
-也可以使用离散环境变量：
+Separate environment variables work too:
 
 ```bash
 DB_HOST=localhost \
@@ -61,49 +61,49 @@ DB_NAME=dexter_db \
 make init-sql
 ```
 
-只查看将执行的命令：
+To only see the commands that would run:
 
 ```bash
 python3 scripts/init_sql.py --dry-run
 ```
 
-每个文件自带 `BEGIN; ... COMMIT;` 且可重复执行（`IF NOT EXISTS`、`CREATE OR REPLACE`），
-所以对同一个库重复执行 `make init-sql` 是安全的。但它不是带版本记录的迁移工具：
-对已部署数据库的结构变更与数据回填，请走 `upgrades/`。
+Each file carries its own `BEGIN; ... COMMIT;` and can be rerun (`IF NOT EXISTS`, `CREATE OR REPLACE`),
+so running `make init-sql` against the same database again is safe. It is not a migration tool with version tracking, though:
+schema changes and data backfills for deployed databases go through `upgrades/`.
 
-## 修改 schema
+## Changing the schema
 
-新增或调整数据库结构时：
+When adding or changing database structure:
 
-1. 新增下一个 `NNN_description.sql`，编号使用三位零填充，描述使用英文下划线命名。
-   **一张表一个文件**：新表连同它的索引、触发器和注释单独成一个文件，不要追加进 `001_init.sql` 或别的表的文件。
-2. 整个文件放在 `BEGIN; ... COMMIT;` 中，语句写成可重复执行的形式（`CREATE TABLE IF NOT EXISTS`、
-   `CREATE INDEX IF NOT EXISTS`、`CREATE OR REPLACE TRIGGER`），避免执行一半留下不完整结构。
-3. 为表和非显然字段补充英文 `COMMENT ON TABLE` / `COMMENT ON COLUMN`。
-4. 同步修改 `services/api/internal/infrastructure/persistence/sqlc/queries/` 下的查询。
-5. 运行 `make sqlc`，再运行 `make fmt`、`make lint` 和 `make test`。
-6. 如果数据库已经部署，单独准备 `upgrades/` 脚本并按发布流程人工执行。
+1. Add the next `NNN_description.sql`: a three-digit zero-padded number, and a description in English snake_case.
+   **One table per file**: a new table, with its indexes, triggers and comments, gets a file of its own; don't append it to `001_init.sql` or another table's file.
+2. Wrap the whole file in `BEGIN; ... COMMIT;` and write statements that can be rerun (`CREATE TABLE IF NOT EXISTS`,
+   `CREATE INDEX IF NOT EXISTS`, `CREATE OR REPLACE TRIGGER`), so a run that stops halfway doesn't leave an incomplete structure.
+3. Add English `COMMENT ON TABLE` / `COMMENT ON COLUMN` for the table and for columns that aren't obvious.
+4. Update the queries under `services/api/internal/infrastructure/persistence/sqlc/queries/` to match.
+5. Run `make sqlc`, then `make fmt`, `make lint` and `make test`.
+6. If the database is already deployed, prepare a separate `upgrades/` script and run it by hand as part of the release process.
 
-不要只修改 sqlc 生成文件；`queries/*.sql` 和本目录的 schema SQL 才是生成输入。
+Don't change only the sqlc-generated files; `queries/*.sql` and the schema SQL in this directory are the generator's input.
 
-## SQL 约定
+## SQL conventions
 
-- SQL 注释和数据库对象注释使用英文；Markdown 文档使用中文。
-- 表名、列名和索引名使用 `snake_case`。
-- 主键默认使用应用层生成的 UUIDv7（`UUID` 类型，标准库 `uuid.NewV7()`）。
-- 时间字段使用 `TIMESTAMPTZ`，创建时间默认 `NOW()`。
-- 外键删除策略必须显式选择 `CASCADE`、`RESTRICT` 或 `SET NULL`。
-- 唯一性和业务约束尽量交给 PostgreSQL 保证，不只依赖应用层校验。
-- 密码、API Secret、私钥和 token 不得以明文进入 schema、seed 或升级脚本。
-- 不在 schema SQL 中写环境地址、真实账号或业务测试数据。
+- SQL comments and database object comments are in English, like everything outside `docs/`.
+- Table, column and index names use `snake_case`.
+- Primary keys default to UUIDv7 generated in the application (`UUID` type, `uuid.NewV7()` from the standard library).
+- Time columns use `TIMESTAMPTZ`; creation times default to `NOW()`.
+- Foreign keys must choose their delete behavior explicitly: `CASCADE`, `RESTRICT` or `SET NULL`.
+- Leave uniqueness and business constraints to PostgreSQL where possible, rather than relying only on validation in the application.
+- Passwords, API secrets, private keys and tokens must never enter the schema, seed or upgrade scripts in plain text.
+- Don't write environment addresses, real accounts or business test data into the schema SQL.
 
-## 存量数据库
+## Existing databases
 
-本仓库目前没有迁移版本表，也没有自动判断“哪些脚本已执行”。对已经部署的数据库：
+This repository has no migration version table yet, and nothing tracks "which scripts have run" automatically. For a database already deployed:
 
-- 不要重新运行全部 `migrations/*.sql`。
-- 先备份并在数据库副本验证升级脚本。
-- 只执行本次发布对应的 `upgrades/YYYYMMDD_description.sql`。
-- 应用依赖新列或新约束时，默认先升级数据库，再发布应用。
+- Don't rerun all of `migrations/*.sql`.
+- Back up first, and verify the upgrade script on a copy of the database.
+- Run only the `upgrades/YYYYMMDD_description.sql` that belongs to this release.
+- When the application depends on new columns or constraints, upgrade the database first and release the application after, by default.
 
-详细要求见 [upgrades/README.md](upgrades/README.md)。
+Details are in [upgrades/README.md](upgrades/README.md).

@@ -1,60 +1,64 @@
 # Dexter
 
-一个 Go 后端脚手架，起新项目用的模板。 <!-- scaffold-only -->
-Go 后端，默认采用 **api + worker** 两个运行单元，适合从单 API 服务和少量后台任务起步；未来业务边界变清晰后，再通过 `make new-service <service-name>` 新增独立 service。
+English | [简体中文](README.zh-CN.md)
 
-## 项目结构
+A Go backend scaffold: the template new projects start from. <!-- scaffold-only -->
+A Go backend with two runtime units by default, **api + worker**: a good fit for starting out with a single API service and a few background jobs. Once business boundaries become clear, add standalone services with `make new-service <service-name>`.
+
+> Project docs under [docs/](docs/README.md) are written in Chinese, and so are the descriptions in `docs/api/*.yaml`; code and comments are in English.
+
+## Project Structure
 
 ```text
 dexter-go/
-├── deploy/                      # 单机部署配置（traefik/api/worker/postgres/redis 各自独立 compose）
-├── docs/                        # 项目文档，入口 docs/README.md；dev/01-代码规范/（代码规范）、api/（接口规范 openapi.yaml、共享契约 contract.yaml）
+├── deploy/                      # Single-host deployment config (traefik/api/worker/postgres/redis, each its own compose)
+├── docs/                        # Project docs, entry point docs/README.md; dev/01-代码规范/ (code style guide), api/ (API spec openapi.yaml, shared contract contract.yaml)
 ├── go.work                      # Go Workspace
-├── Makefile                     # 顶层开发命令
-├── migrations/                  # PostgreSQL 初始化 SQL
-├── pkg/                         # 跨服务共享基础库
-├── scripts/                     # 开发脚本
-├── sqlc.yaml                    # sqlc 代码生成配置
+├── Makefile                     # Top-level dev commands
+├── migrations/                  # PostgreSQL init SQL
+├── pkg/                         # Base libraries shared across services
+├── scripts/                     # Dev scripts
+├── sqlc.yaml                    # sqlc code generation config
 └── services/
-    ├── api/             # 对外 API：HTTP / WebSocket / gRPC
-    └── worker/                  # 后台 Worker：链监听、异步任务等
+    ├── api/             # Public API: HTTP / WebSocket / gRPC
+    └── worker/                  # Background worker: chain listener, async jobs, etc.
 ```
 
-文档按固定的分类放在 `docs/`，入口是 [docs/README.md](docs/README.md)。
+Docs live in `docs/` under fixed categories; the entry point is [docs/README.md](docs/README.md).
 
-## 运行单元
+## Runtime Units
 
-- `api`：默认对外入口，包含钱包登录、JWT、API Key、用户、通知、WebSocket 和 gRPC server。
-- `worker`：后台进程示例，当前用于监听区块链事件，并通过 gRPC 通知 `api`。
-- `pkg`：只放跨服务复用的基础能力，例如配置、日志、错误、HTTP 响应、PostgreSQL、Redis、Redis Streams、JWT 和钱包签名验证。
+- `api`: the default public entry point: wallet login, JWT, API keys, users, notifications, WebSocket and the gRPC server.
+- `worker`: an example background process; it currently listens for blockchain events and notifies `api` over gRPC.
+- `pkg`: only base capabilities reused across services, such as config, logging, errors, HTTP responses, PostgreSQL, Redis, Redis Streams, JWT and wallet signature verification.
 
-默认不要因为一个新模块就拆 service。业务仍在同一个部署单元内时，优先在 `api/internal` 内按 domain/service/application 分层；只有出现独立部署、独立扩缩容、独立权限边界或清晰的跨服务契约时，再新增 service。
+By default, don't split off a service just for a new module. While the business still lives in one deployment unit, prefer layering it by domain/service/application inside `api/internal`; add a service only when you need independent deployment, independent scaling, a separate permission boundary, or a clear cross-service contract.
 
-## 常用命令
+## Common Commands
 
-| 命令 | 用途 |
+| Command | Purpose |
 | --- | --- |
-| `make help` | 查看所有命令 |
-| `make install-tools` | 安装 air、buf、sqlc、golangci-lint |
-| `make mod` | 同步 workspace 和所有模块依赖 |
-| `make run api` | 热重载启动 `api` |
-| `make run worker` | 热重载启动 `worker` |
-| `make proto` | 生成 Protobuf 代码 |
-| `make sqlc` | 生成 sqlc 数据访问代码 |
-| `make fmt` | 格式化所有模块 |
-| `make lint` | 运行 golangci-lint |
-| `make test` | 运行所有测试 |
-| `make test-db` | 起一个一次性的 PostgreSQL 容器，跑需要真实数据库的测试（repository、事务、组装的启动测试） |
-| `make build-all` | 编译所有服务 |
-| `make init-sql` | 执行 `migrations/*.sql` 初始化外部 PostgreSQL |
-| `make jwt-key` | 生成一把令牌签名密钥（Ed25519），打印公钥、密钥 ID 和单行形式 |
-| `make new-service payment-service` | 新增独立 service |
-| `make new-domain order` | 按 `migrations/` 里的建表语句生成一个业务域：sqlc、repository、service、DTO、handler、路由、测试和 OpenAPI |
-| `make new-project NAME=shop DIR=../shop` | 从这个脚手架创建一个新项目（拷贝、改名、`git init`） <!-- scaffold-only --> |
-| `make check-new-project` | 检查建出来的新项目里没有脚手架的痕迹 <!-- scaffold-only --> |
-| `make standalone-service NAME=indexer DIR=../other/services/indexer` | 在别的仓库里建一个自带依赖的独立服务 <!-- scaffold-only --> |
+| `make help` | List all commands |
+| `make install-tools` | Install air, buf, sqlc, golangci-lint |
+| `make mod` | Sync the workspace and the dependencies of every module |
+| `make run api` | Start `api` with hot reload |
+| `make run worker` | Start `worker` with hot reload |
+| `make proto` | Generate Protobuf code |
+| `make sqlc` | Generate sqlc data access code |
+| `make fmt` | Format every module |
+| `make lint` | Run golangci-lint |
+| `make test` | Run all tests |
+| `make test-db` | Start a throwaway PostgreSQL container and run the tests that need a real database (repositories, transactions, the startup test of the wiring) |
+| `make build-all` | Build every service |
+| `make init-sql` | Run `migrations/*.sql` to initialize an external PostgreSQL |
+| `make jwt-key` | Generate a token signing key (Ed25519) and print its public key, key ID and single-line form |
+| `make new-service payment-service` | Add a standalone service |
+| `make new-domain order` | Generate a business domain from the table definitions in `migrations/`: sqlc, repository, service, DTO, handler, routes, tests and OpenAPI |
+| `make new-project NAME=shop DIR=../shop` | Create a new project from this scaffold (copy, rename, `git init`) <!-- scaffold-only --> |
+| `make check-new-project` | Check that a newly created project carries no trace of the scaffold <!-- scaffold-only --> |
+| `make standalone-service NAME=indexer DIR=../other/services/indexer` | Create a standalone service that carries its own dependencies in another repository <!-- scaffold-only --> |
 
-## 快速开始
+## Quick Start
 
 ```bash
 make install-tools
@@ -63,31 +67,31 @@ make proto
 make run api
 ```
 
-`worker` 需要有效的链 RPC 和合约地址：
+`worker` needs a valid chain RPC endpoint and contract address:
 
 ```bash
 make run worker
 ```
 
-## 部署
+## Deployment
 
-生产部署配置在 `deploy/`，按运行单元拆成独立 compose 项目，共用 Docker 网络 `dexter-network`：
+Production deployment config lives in `deploy/`, split into one compose project per runtime unit, all sharing the Docker network `dexter-network`:
 
-| 目录 | 运行单元 | 说明 |
+| Directory | Runtime unit | Notes |
 | --- | --- | --- |
-| `deploy/traefik/` | 反向代理 | 80/443 入口、Let's Encrypt 证书；负责创建 `dexter-network` |
-| `deploy/api/` | API | 从镜像仓库拉取镜像，挂载 `deploy/api/config.yaml` |
-| `deploy/worker/` | Worker | 同上，挂载 `deploy/worker/config.yaml` |
-| `deploy/postgres/` | 自建 PostgreSQL | 数据放命名卷，端口只绑定回环地址 |
-| `deploy/redis/` | 自建 Redis | ACL 用户 + RDB/AOF，端口只绑定回环地址 |
+| `deploy/traefik/` | Reverse proxy | Entry on 80/443, Let's Encrypt certificates; creates `dexter-network` |
+| `deploy/api/` | API | Pulls the image from the registry, mounts `deploy/api/config.yaml` |
+| `deploy/worker/` | Worker | Same as above, mounts `deploy/worker/config.yaml` |
+| `deploy/postgres/` | Self-hosted PostgreSQL | Data in a named volume, port bound to loopback only |
+| `deploy/redis/` | Self-hosted Redis | ACL user + RDB/AOF, port bound to loopback only |
 
-`api`/`worker` 通过服务名 `postgres`、`redis` 访问自建基础设施。`.github/workflows/deploy.yml` 负责构建推送镜像、rsync `deploy/` 到服务器的 `/srv/dexter-go` 并按变更单元 `docker compose up -d`；`postgres/`、`redis/` 由人工启停，首次部署步骤见各目录内 README。
+`api`/`worker` reach the self-hosted infrastructure by the service names `postgres` and `redis`. `.github/workflows/deploy.yml` builds and pushes the images, rsyncs `deploy/` to `/srv/dexter-go` on the server, and runs `docker compose up -d` for each changed unit; `postgres/` and `redis/` are started and stopped by hand, and the first-deployment steps are in the README of each directory.
 
-本地开发不使用 Compose，直接 `make run api` / `make run worker` 热重载启动，数据库和 Redis 地址配置在 `services/<service>/config/config.yaml`。
+Local development doesn't use Compose: start with hot reload via `make run api` / `make run worker`; the database and Redis addresses are configured in `services/<service>/config/config.yaml`.
 
-## 反向代理
+## Reverse Proxy
 
-Gin 默认如果信任所有代理，`ClientIP()` 可能被伪造的 `X-Forwarded-For` 影响。默认设置：
+If Gin trusts every proxy, as it does by default, `ClientIP()` can be swayed by a forged `X-Forwarded-For`. The defaults:
 
 ```yaml
 server:
@@ -95,89 +99,89 @@ server:
   trusted_platform: ""
 ```
 
-部署到 Nginx、Traefik、云负载均衡或 CDN 后，按实际网络填写可信代理 IP/CIDR；使用 Cloudflare、Fly.io、Google App Engine 时可设置 `trusted_platform`。
+When deployed behind Nginx, Traefik, a cloud load balancer or a CDN, fill in the trusted proxy IPs/CIDRs for your actual network; on Cloudflare, Fly.io or Google App Engine you can set `trusted_platform`.
 
-## 配置与环境变量
+## Configuration and Environment Variables
 
-`api` 和 `worker` 各自读取 `services/<service>/config/config.yaml`（部署时是挂载进容器的 `deploy/<service>/config.yaml`）。
-配置里的任意项都可以用环境变量设置，YAML 里写没写这个 key 都一样；变量名是 key 路径大写、`.` 换成 `_`：
+`api` and `worker` each read `services/<service>/config/config.yaml` (when deployed, `deploy/<service>/config.yaml` mounted into the container).
+Any config item can be set with an environment variable, whether or not the key appears in the YAML; the variable name is the key path in upper case, with `.` replaced by `_`:
 
 ```bash
 JWT_PRIVATE_KEY=... DATABASE_PASSWORD=... REDIS_PASSWORD=... SERVER_PORT=18080 make run api
 GRPC_API_SERVICE_ADDR=api:50051 make run worker
 ```
 
-这样密钥不必写进提交的配置文件，甚至不必在文件里留一个空位。环境变量优先于 YAML；空的环境变量视为未设置。
+That way secrets never have to go into a committed config file, not even as an empty placeholder. Environment variables take precedence over YAML; an empty environment variable counts as unset.
 
-## 令牌签名
+## Token Signing
 
-令牌是 EdDSA（Ed25519）签名的 JWT，带 `iss`、`sub`（用户 ID）、`exp`、`iat`、`token_type`。只有 `api` 持有私钥；
-其它服务用 `GET /.well-known/jwks.json` 里的公钥在本地验签，不共享密钥，也不用每个请求回调 `api`。
+Tokens are JWTs signed with EdDSA (Ed25519) and carry `iss`, `sub` (the user ID), `exp`, `iat` and `token_type`. Only `api` holds the private key;
+other services verify signatures locally with the public keys from `GET /.well-known/jwks.json`: no shared secret, and no call back to `api` on every request.
 
-- 开发时不用准备：`api` 第一次启动会在 `services/api/config/jwt.dev.pem`（已 git-ignore）生成一把并一直复用。
-- 生产环境（`server.mode: release`）没有合法密钥就拒绝启动：`make jwt-key` 生成一把，把打印出的单行形式放进 `JWT_PRIVATE_KEY`，
-  或把 PEM 文件挂进容器并设置 `jwt.private_key_file`。`deploy/api/config.yaml` 里的 `change-me` 是占位，必须替换。
-- 换密钥会让已签发的令牌失效；要平滑轮换，把旧公钥放进 `jwt.trusted_public_keys`，等旧令牌过期后再删。
-- 新增的 service 只验签：配置同一个 `jwt.issuer`，把 `api` 的公钥放进 `jwt.trusted_public_keys`，用 `pkg/auth/jwt` 的 `NewVerifier` 验。
+- Development: nothing to set up. On its first start `api` generates a key at `services/api/config/jwt.dev.pem` (git-ignored) and reuses it from then on.
+- Production (`server.mode: release`) refuses to start without a valid key: generate one with `make jwt-key` and put the printed single-line form in `JWT_PRIVATE_KEY`,
+  or mount the PEM file into the container and set `jwt.private_key_file`. The `change-me` in `deploy/api/config.yaml` is a placeholder and must be replaced.
+- Changing the key invalidates the tokens already issued; to rotate smoothly, put the old public key in `jwt.trusted_public_keys` and remove it once the old tokens have expired.
+- A new service only verifies: configure the same `jwt.issuer`, put `api`'s public key in `jwt.trusted_public_keys`, and verify with `NewVerifier` from `pkg/auth/jwt`.
 
-## 登录、会话与限流
+## Login, Sessions and Rate Limiting
 
-- **会话**：每次登录是一个存在 Redis 里的会话，令牌用 `sid` 指向它。登出（`POST /api/v1/auth/logout`）、登出所有设备
-  （`POST /api/v1/auth/logout-all`）之后令牌立即失效。refresh token 只能用一次，每次续期换新的；旧的再次出现会让整个会话作废。
-  access token 默认 30 分钟有效：只拿公钥验签的其它服务看不到吊销，所以它不能长。
-- **钱包登录**：Sign-In with Ethereum（EIP-4361）。服务端生成消息，前端原样交给钱包签名，每条消息只能用一次。
-  `siwe.domain` / `siwe.uri` 要填前端的域名，钱包会拿它和发起签名的页面比对。
-- **Passkey**：已有账号的附加登录方式（WebAuthn）。`passkey.rp_id` 填前端域名，一旦有人注册就不要再改。
-- **限流**：按客户端 IP 计数（`rate_limit`），登录类接口另有更严的额度，超出返回 429。部署在反向代理后要配
-  `server.trusted_proxies`，否则所有人共用代理的 IP。
-- **可观测性**：OpenTelemetry。trace ID 总是生成、传递（HTTP 头、gRPC metadata、Stream 消息）并写进日志；
-  `telemetry.enabled: true` 加上 `telemetry.endpoint`（collector 的 OTLP/HTTP 地址）后，HTTP、gRPC、PostgreSQL、Redis 的 span
-  和请求耗时、连接池、runtime 指标会导出。本地看效果可以起一个带界面的 collector，例如
-  `docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm`，再把 `endpoint` 设成 `http://localhost:4318`。
-- **MCP**：`POST /mcp` 把服务能力作为工具提供给 AI agent（`mcp.enabled`），示例工具见
-  `services/api/internal/transport/mcp/tools.go`。agent 有两种接入方式：用户自己的 API Key，或 OAuth 授权。
-  本服务自己就是 `/mcp` 的 OAuth 2.1 授权服务器（`mcp.oauth`，按 MCP 授权规范 2026-07-28）：客户端从 `401` 响应发现它，
-  把用户带到同意页，拿到只对 `/mcp` 有效的令牌。客户端要么在 `mcp.oauth.clients` 里预先登记，
-  要么用 Client ID Metadata Document 表明身份；没有动态注册。浏览器的登录会话不能直接访问 `/mcp`。
-- **服务间 gRPC**：`worker` 调 `api` 时带 `grpc.auth_token`（两边配同一个值，`openssl rand -hex 32` 生成）；release 模式下 `api`
-  没有令牌就拒绝启动。跨主机部署时打开 `grpc.tls`。
+- **Sessions**: every login is a session stored in Redis, and the tokens point to it with `sid`. After logout (`POST /api/v1/auth/logout`) or logout from all devices
+  (`POST /api/v1/auth/logout-all`) the tokens stop working at once. A refresh token works only once, and each refresh hands out a new one; an old one that shows up again voids the whole session.
+  An access token is valid for 30 minutes by default: other services that verify with the public key alone can't see revocations, so it can't live long.
+- **Wallet login**: Sign-In with Ethereum (EIP-4361). The server builds the message, the frontend hands it to the wallet unchanged for signing, and each message works only once.
+  Set `siwe.domain` / `siwe.uri` to the frontend's domain; the wallet compares it with the page that asked for the signature.
+- **Passkeys**: an additional way to sign in to an existing account (WebAuthn). Set `passkey.rp_id` to the frontend's domain, and don't change it once anyone has registered.
+- **Rate limiting**: counted per client IP (`rate_limit`), with a stricter limit on the login endpoints; over the limit the API answers 429. Behind a reverse proxy, configure
+  `server.trusted_proxies`, or everyone shares the proxy's IP.
+- **Observability**: OpenTelemetry. A trace ID is always generated, propagated (HTTP headers, gRPC metadata, Stream messages) and written to the logs;
+  with `telemetry.enabled: true` plus `telemetry.endpoint` (the collector's OTLP/HTTP address), the spans of HTTP, gRPC, PostgreSQL and Redis
+  and the metrics for request duration, connection pools and the runtime are exported. To see it locally, start a collector with a UI, for example
+  `docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm`, and set `endpoint` to `http://localhost:4318`.
+- **MCP**: `POST /mcp` offers the service's capabilities as tools to AI agents (`mcp.enabled`); see the example tools in
+  `services/api/internal/transport/mcp/tools.go`. An agent connects in one of two ways: the user's own API key, or OAuth authorization.
+  The service is itself the OAuth 2.1 authorization server for `/mcp` (`mcp.oauth`, following the MCP authorization spec 2026-07-28): a client discovers it from a `401` response,
+  sends the user to a consent page, and gets tokens that are valid only for `/mcp`. A client is either pre-registered in `mcp.oauth.clients`
+  or identifies itself with a Client ID Metadata Document; there is no dynamic registration. The browser's login session can't access `/mcp` directly.
+- **Inter-service gRPC**: `worker` sends `grpc.auth_token` when it calls `api` (set the same value on both sides, generated with `openssl rand -hex 32`); in release mode `api`
+  refuses to start without the token. Turn on `grpc.tls` when deploying across hosts.
 
-## 数据库和缓存配置
+## Database and Cache Configuration
 
-数据库层默认使用 PostgreSQL + pgx + sqlc，不内置 ORM。SQL 写在服务自己的 `internal/infrastructure/persistence/sqlc/queries/*.sql` 中，`make sqlc` 会生成类型安全的数据访问代码到 `internal/infrastructure/persistence/sqlc/db/`。`postgres` repository 仍是 domain 和 sqlc 的 adapter，业务层不要直接依赖 sqlc 生成类型；只有项目需要模型关联、自动迁移或插件生态时，再引入 GORM/Ent 等 ORM。
+The database layer uses PostgreSQL + pgx + sqlc by default, with no built-in ORM. SQL lives in each service's own `internal/infrastructure/persistence/sqlc/queries/*.sql`, and `make sqlc` generates type-safe data access code into `internal/infrastructure/persistence/sqlc/db/`. The `postgres` repository remains the adapter between the domain and sqlc, and the business layer must not depend on the types sqlc generates; bring in an ORM such as GORM/Ent only when the project needs model associations, automatic migrations or a plugin ecosystem.
 
-PostgreSQL 可选配置：
+Optional PostgreSQL settings:
 
 ```yaml
 database:
-  require_auth: "" # 生产环境可设为 "scram-sha-256"
+  require_auth: "" # can be set to "scram-sha-256" in production
 ```
 
-Redis 可选配置：
+Optional Redis settings:
 
 ```yaml
 redis:
-  protocol: 0          # 0=go-redis 默认值，2=RESP2，3=RESP3
-  read_buffer: 0       # 0=go-redis 默认 32KiB
-  write_buffer: 0      # 0=go-redis 默认 32KiB
+  protocol: 0          # 0=go-redis default, 2=RESP2, 3=RESP3
+  read_buffer: 0       # 0=go-redis default of 32KiB
+  write_buffer: 0      # 0=go-redis default of 32KiB
   disable_identity: false
 ```
 
-## 初始化数据库
+## Initializing the Database
 
-`make init-sql` 会按文件名顺序执行 `migrations/*.sql`，需要本机安装 PostgreSQL client `psql`。
+`make init-sql` runs `migrations/*.sql` in file name order; it needs the PostgreSQL client `psql` installed locally.
 
 ```bash
 DATABASE_URL="postgres://postgres:password@localhost:5432/dexter_db?sslmode=disable" make init-sql
 ```
 
-也可以使用 `DB_*` 环境变量：
+You can also use the `DB_*` environment variables:
 
 ```bash
 DB_HOST=localhost DB_PORT=5432 DB_USER=postgres DB_PASSWORD=password DB_NAME=dexter_db make init-sql
 ```
 
-## 服务间通信
+## Inter-Service Communication
 
 ```mermaid
 flowchart LR
@@ -186,96 +190,96 @@ flowchart LR
     worker -- "gRPC" --> api
 ```
 
-- 同步跨进程调用优先走 gRPC。
-- 异步流程优先走 Redis Streams 或领域事件。
-- 不使用共享数据库作为服务间通信通道。
-- 独立 service 应有明确数据表权限和边界。
+- Prefer gRPC for synchronous cross-process calls.
+- Prefer Redis Streams or domain events for asynchronous flows.
+- Don't use a shared database as a communication channel between services.
+- A standalone service should have clear table permissions and boundaries.
 
-## 分层约定
+## Layering Conventions
 
 ```text
-Transport      HTTP/gRPC/WebSocket handler、DTO、响应映射
-Application    跨领域/跨 service 编排
-Service        单领域业务逻辑
-Domain         Entity、Value Object、Repository 接口
-Infrastructure Repository 实现、数据库、缓存、外部服务
+Transport      HTTP/gRPC/WebSocket handlers, DTOs, response mapping
+Application    Cross-domain/cross-service orchestration
+Service        Single-domain business logic
+Domain         Entities, Value Objects, Repository interfaces
+Infrastructure Repository implementations, database, cache, external services
 ```
 
-复杂业务如果需要组合多个 service，放在 `internal/application`；不要在 handler 中直接串联多个 repository 或外部调用。
+Complex business logic that combines several services goes in `internal/application`; don't chain several repositories or external calls directly in a handler.
 
 <!-- scaffold-only:begin -->
-## 用它起一个新项目
+## Starting a New Project from It
 
 ```bash
 make new-project NAME=acme-shop DIR=~/code/acme-shop MODULE=github.com/acme/shop TITLE="Acme Shop"
 ```
 
-`DIR` 里得到脚手架的一份拷贝（不含 git 忽略的本地配置、密钥和构建产物），改名、`git init`；脚手架本身不变。`MODULE` 默认用 `NAME`，`TITLE` 默认由 `NAME` 得到。
-新项目里不留脚手架的任何痕迹：项目名、Go 模块路径、错误 `domain`、镜像和库名都换成新项目的，只属于脚手架的段落和命令不拷，`docs/changelog/` 和各篇 feature 文档的变更史从空的开始。规则和标记的写法见 [`docs/dev/01-代码规范/`](docs/dev/01-代码规范/07-工具链.md) 第 13 章；改了脚手架的文档或注释后跑 `make check-new-project`。然后在新项目里：
+`DIR` gets a copy of the scaffold (without the local config, keys and build output git ignores), renamed and with `git init` run; the scaffold itself is not touched. `MODULE` defaults to `NAME`, and `TITLE` is derived from `NAME`.
+Nothing of the scaffold is left in the new project: the project name, Go module paths, the error `domain`, image and database names all become the new project's; the sections and commands that only the scaffold needs are not copied, and `docs/changelog/` and the change history of each feature document start empty. The rules and how to write the markers are in chapter 13 of [`docs/dev/01-代码规范/`](docs/dev/01-代码规范/07-工具链.md); after changing the scaffold's docs or comments, run `make check-new-project`. Then, in the new project:
 
 ```bash
 make install-tools && make proto && make test
 ```
 
-还要自己看一遍的：配置和 `deploy/` 里的域名（已换成 `example.com`）、数据库名、CORS 来源、镜像仓库，并在 `README.md`、`AGENTS.md`、`docs/product/` 里写上这个项目是做什么的。
+Still to review yourself: the domains in the config and in `deploy/` (now `example.com`), the database name, CORS origins and the image registry; and say what the project is for in `README.md`, `AGENTS.md` and `docs/product/`.
 <!-- scaffold-only:end -->
 
-## 新增业务域
+## Adding a Business Domain
 
-先设计表，再生成：
+Design the table first, then generate:
 
 ```bash
-$EDITOR migrations/004_orders.sql   # 建表：id、user_id、你的列、created_at、updated_at
-make new-domain order               # 按这些列生成各层代码、测试和 OpenAPI
+$EDITOR migrations/004_orders.sql   # create the table: id, user_id, your columns, created_at, updated_at
+make new-domain order               # generate every layer's code, tests and OpenAPI from those columns
 make fmt && make lint && make test && make test-db
 ```
 
-生成的是一个归属于用户的资源（创建、分页列表、读取、修改、删除），字段来自表的列。支持的列类型、必填和可空的规则、哪些列不会生成，见 `docs/dev/01-代码规范/07-工具链.md`。还没有表时直接 `make new-domain order` 也行：它先写一份带占位列的起始迁移脚本。
+What it generates is a resource owned by a user (create, paginated list, read, update, delete), with fields taken from the table's columns. For the supported column types, the rules for required and nullable, and which columns are not generated, see `docs/dev/01-代码规范/07-工具链.md`. Running `make new-domain order` before there is a table works too: it first writes a starter migration with placeholder columns.
 
 <!-- scaffold-only:begin -->
-## 在别的仓库里加一个服务
+## Adding a Service to Another Repository
 
-仓库不是从这个脚手架建出来的，但想在里面加一个按这套架构写的服务：
+For a repository that was not created from this scaffold, but that should get a service written in this architecture:
 
 ```bash
 make standalone-service NAME=indexer DIR=~/code/exchange/services/indexer
 ```
 
-得到一个自成一体的 Go 模块：`make new-service` 的那套精简骨架（分层、手写组装、中间件链、统一的错误格式、`/health`、测试），加上它用到的 `pkg/` 基础包的拷贝，以及它自己的 `go.mod`、`Dockerfile` 和讲规则的 `AGENTS.md`（`CLAUDE.md` 只导入它）。没有登录内核，也不动那个仓库的其它文件。
+You get a self-contained Go module: the lean skeleton of `make new-service` (layers, hand-written wiring, middleware chain, the unified error format, `/health`, tests), plus copies of the `pkg/` base packages it uses, and its own `go.mod`, `Dockerfile` and an `AGENTS.md` with the rules (`CLAUDE.md` only imports it). There is no login core, and no other file of that repository is touched.
 
-一开始就要数据库时加 `WITH="infra/database"`；以后再要：
+If you need a database from the start, add `WITH="infra/database"`; to add it later:
 
 ```bash
 make standalone-package DIR=~/code/exchange/services/indexer WITH="infra/database"
 ```
 <!-- scaffold-only:end -->
 
-## 新增服务
+## Adding a Service
 
 ```bash
 make new-service payment-service
 make mod
 ```
 
-新增 service 后，根据需要补充：
+After adding a service, fill in as needed:
 
 - `go.work`
-- `deploy/<service>/`（独立 compose 与 `config.yaml`）
-- `pkg/proto` 契约
-- README 和 AGENTS.md
+- `deploy/<service>/` (its own compose and `config.yaml`)
+- `pkg/proto` contracts
+- README and AGENTS.md
 
-## 技术栈
+## Tech Stack
 
-| 组件 | 技术 |
+| Component | Technology |
 | --- | --- |
 | HTTP | Gin |
 | RPC | gRPC |
-| 契约 | Protobuf / buf |
-| 数据库 | PostgreSQL + pgx + sqlc |
-| 缓存/事件 | Redis / Redis Streams |
-| 日志 | Zap |
-| 配置 | Viper |
-| 依赖组装 | 手写（`internal/bootstrap/assemble.go`），不用依赖注入框架 |
+| Contracts | Protobuf / buf |
+| Database | PostgreSQL + pgx + sqlc |
+| Cache/Events | Redis / Redis Streams |
+| Logging | Zap |
+| Configuration | Viper |
+| Dependency wiring | Hand-written (`internal/bootstrap/assemble.go`), no dependency injection framework |
 | WebSocket | coder/websocket |
 | Web3 | go-ethereum |
 

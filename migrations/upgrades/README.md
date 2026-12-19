@@ -1,49 +1,49 @@
 # migrations/upgrades/
 
-本目录存放 Dexter 已部署 PostgreSQL 数据库的一次性升级脚本，例如存量数据回填、约束切换、
-危险变更前置检查或不能在空库初始化时执行的数据修复。
+This directory holds one-off upgrade scripts for Dexter's deployed PostgreSQL databases, such as backfilling existing data, switching constraints,
+pre-checks before a dangerous change, or data repairs that can't run when an empty database is initialized.
 
-新增脚本时在这里登记：
+Register each new script here:
 
-| 脚本 | 用途 |
+| Script | Purpose |
 | --- | --- |
-| `20261124_add_passkeys.sql` | 给 passkey 登录上线之前初始化的库补 `passkeys` 表（内容与 `002_passkeys.sql` 相同，可重复执行） |
+| `20261124_add_passkeys.sql` | Adds the `passkeys` table to databases initialized before passkey sign-in shipped (same content as `002_passkeys.sql`; can be rerun) |
 
-## 与顶层 migrations 的边界
+## Boundary with the top-level migrations
 
-- `migrations/NNN_description.sql` 描述新建数据库需要依次执行的 schema 变化，也是 sqlc 的
-  schema 输入。
-- `migrations/upgrades/YYYYMMDD_description.sql` 只服务已经存在的数据，不会被
-  `make init-sql` 或 `make sqlc` 读取。
-- schema 发生变化时，不能只写 upgrade；必须同时保证顶层 migrations 能把空库初始化到
-  当前代码所需的结构。
+- `migrations/NNN_description.sql` describes the schema changes a new database runs in order, and is also sqlc's
+  schema input.
+- `migrations/upgrades/YYYYMMDD_description.sql` only serves data that already exists, and is never read by
+  `make init-sql` or `make sqlc`.
+- When the schema changes, an upgrade alone is not enough; the top-level migrations must still bring an empty database to
+  the structure the current code needs.
 
-## 命名
+## Naming
 
-使用 `YYYYMMDD_description.sql`，例如：
+Use `YYYYMMDD_description.sql`, for example:
 
 ```text
 20260812_add_user_role.sql
 ```
 
-同一天有多个脚本时，在日期后增加两位顺序号：
+When there are several scripts on the same day, add a two-digit sequence number after the date:
 
 ```text
 20260812_01_add_user_role.sql
 20260812_02_backfill_user_role.sql
 ```
 
-## 脚本要求
+## Script requirements
 
-- SQL 注释使用英文，并在头部写清变更目的、前置条件和对应发布版本。
-- 默认使用 `BEGIN; ... COMMIT;`；不能放入事务的 PostgreSQL 操作必须明确注明。
-- 尽量保持幂等，例如使用 `IF EXISTS`、`IF NOT EXISTS` 或带条件的 `UPDATE`。
-- 破坏性变更执行前先检查存量数据；无法安全自动判断时应 `RAISE EXCEPTION`，停止迁移。
-- 大表回填需要评估锁、WAL、批次大小和执行时间，不能直接复制到生产执行。
-- 不记录数据库密码、连接串、主机 IP、真实用户信息或其它环境敏感数据。
-- 每个脚本都要有明确的验证查询和回滚方案；不可逆时必须直接说明。
+- SQL comments are in English, and the header states the purpose of the change, its preconditions and the release it belongs to.
+- Use `BEGIN; ... COMMIT;` by default; PostgreSQL operations that can't run inside a transaction must be called out explicitly.
+- Keep scripts idempotent where possible, e.g. with `IF EXISTS`, `IF NOT EXISTS` or a conditional `UPDATE`.
+- Before a destructive change, check the existing data first; when it can't be judged safely and automatically, `RAISE EXCEPTION` to stop the migration.
+- Backfilling a large table needs an assessment of locks, WAL, batch size and run time; don't copy it straight into production and run it.
+- Don't record database passwords, connection strings, host IPs, real user information or other environment-sensitive data.
+- Every script needs a clear validation query and a rollback plan; when it is irreversible, say so plainly.
 
-推荐的脚本头部：
+Recommended script header:
 
 ```sql
 -- Purpose: Add the users.role column required by release vX.Y.Z.
@@ -52,20 +52,20 @@
 -- Validation: SELECT role, COUNT(*) FROM users GROUP BY role;
 ```
 
-## 发布流程
+## Release process
 
-1. 更新顶层 schema SQL、sqlc 查询和生成代码。
-2. 编写升级脚本，并在生产数据副本或 staging 数据库验证。
-3. 执行备份，确认锁表和回滚方案。
-4. 如果新代码依赖新结构，先执行数据库升级，再发布应用。
-5. 执行验证查询，确认应用日志和关键接口正常。
-6. 在发布记录或迁移管理系统中登记执行环境和结果，不在仓库文档中写敏感环境详情。
+1. Update the top-level schema SQL, the sqlc queries and the generated code.
+2. Write the upgrade script, and verify it on a copy of production data or on a staging database.
+3. Take a backup, and confirm the table locking and the rollback plan.
+4. If the new code depends on the new structure, upgrade the database first, then release the application.
+5. Run the validation queries, and confirm that the application logs and key endpoints look healthy.
+6. Record the environment and the result in the release record or the migration management system; don't put sensitive environment details in the repository's docs.
 
-手动执行：
+To run a script by hand:
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f migrations/upgrades/20260812_add_user_role.sql
 ```
 
-本仓库尚未集成自动迁移追踪工具，因此运维必须明确记录每个环境已经执行过的升级脚本。
+This repository doesn't integrate an automatic migration-tracking tool yet, so operations must keep a clear record of which upgrade scripts have run in each environment.
