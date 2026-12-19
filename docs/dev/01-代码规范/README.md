@@ -3,9 +3,9 @@
 > 本规范是 dexter-go 的统一代码标准。
 > 基础风格基于 [Google Go Style Guide](https://google.github.io/styleguide/go/) 和 [Uber Go Style Guide](https://github.com/uber-go/guide/blob/master/style.md)。
 >
-> 语言约定：**代码注释默认使用英文**（GoDoc、行内注释、TODO、proto 注释、SQL 注释、Makefile/YAML/shell 注释）；**所有 `.md` 文档使用中文**。
-> 脚手架本身的注释一律英文，已经确定：在这里改代码不用问。 <!-- scaffold-only -->
-> <!-- project-only: **新写的注释用什么语言要先问，当前状态：未确认**。AI 编码助手第一次在本项目写业务代码前，先问开发者以后新写的注释用英文还是中文；确认后把这里的状态改成结果（如「已确认：中文」）并删掉这句要求，同时改掉 `AGENTS.md` 里的同一条（两处一致），之后不再问。选定的语言只用在之后新写的功能和业务代码里；项目建出来时带的英文注释一直保持英文，不翻译，改到那些代码时也不换语言。未确认前按英文写。 -->
+> 语言约定：**`docs/` 下的文档用中文**（包括 `docs/api/*.yaml` 里的说明文字）；**其他一律英文**：代码注释（GoDoc、行内注释、TODO、proto/SQL/Makefile/YAML/shell 注释）、脚本、配置、`AGENTS.md`、`docs/` 以外的 README、提交信息。`README.md` 为英文，`README.zh-CN.md` 是它的中文镜像，两份保持同步。
+> 这一条对脚手架和用它建出的新项目都已确定：一律按英文写，不用问。 <!-- scaffold-only -->
+> <!-- project-only: 这一条已经确定：新写的代码和注释也一律用英文，不用问。 -->
 
 ## 分篇
 

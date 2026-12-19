@@ -1,19 +1,19 @@
 # deploy/redis/
 
-自建 Redis 的单机部署单元，与 `api/`、`worker/`、`traefik/` 平级：独立 compose、独立启停、独立数据卷。适用于不使用 ElastiCache 等托管缓存、直接在应用服务器上以 Docker 运行 Redis 的场景。
+A single-host deployment unit for self-hosted Redis, alongside `api/`, `worker/` and `traefik/`: its own compose file, started and stopped on its own, with its own data volume. For setups that don't use a managed cache such as ElastiCache and run Redis in Docker directly on the application server.
 
-## 文件
+## Files
 
-| 文件 | 用途 |
+| File | Purpose |
 | --- | --- |
-| `docker-compose.yaml` | `redis:7-alpine` 容器、命名卷 `dexter-redis-data`、ACL 用户注入、健康检查、仅回环端口映射 |
-| `redis.conf` | 持久化（RDB + AOF）、内存策略、网络参数；不含任何密钥 |
-| `.env.example` | 密钥模板；服务器上手写为 `.env`，compose 启动时读取 |
+| `docker-compose.yaml` | The `redis:7-alpine` container, named volume `dexter-redis-data`, ACL user injection, health check, loopback-only port mapping |
+| `redis.conf` | Persistence (RDB + AOF), memory policy, network parameters; contains no secrets |
+| `.env.example` | Template for the secrets; written by hand as `.env` on the server and read when compose starts |
 
-## 首次部署
+## First deployment
 
-1. 确认 `dexter-network` 已存在（先启动 `deploy/traefik`，或手动 `docker network create dexter-network`）。
-2. 在服务器的 `/srv/dexter-go/redis/` 下手写 `.env`（`.env.example` 被部署 rsync 排除，不会同步到服务器）：
+1. Make sure `dexter-network` exists (start `deploy/traefik` first, or run `docker network create dexter-network` by hand).
+2. Write `.env` by hand under `/srv/dexter-go/redis/` on the server (the deployment rsync excludes `.env.example`, so it never reaches the server):
 
    ```dotenv
    REDIS_USER=admin
@@ -21,62 +21,62 @@
    REDIS_PORT=6379
    ```
 
-   密码中的 `$` 需写成 `$$`（compose 会做变量插值）。
-3. 启动并等待健康检查通过：
+   Write any `$` in the password as `$$` (compose interpolates variables).
+3. Start it and wait for the health check to pass:
 
    ```bash
    cd /srv/dexter-go/redis && docker compose up -d --wait
    ```
 
-4. 修改 `deploy/api/config.yaml` 指向容器（同网络内用服务名访问），然后按正常流程发布 `api`：
+4. Point `deploy/api/config.yaml` at the container (on the same network, by service name), then release `api` the usual way:
 
    ```yaml
    redis:
      host: "redis"
      port: 6379
      username: "admin"
-     password: "<与 .env 一致>"
+     password: "<same as in .env>"
    ```
 
-## 认证模型
+## Authentication model
 
-- 使用 Redis 6+ ACL：内置 `default` 用户被关闭，`REDIS_USER` 拥有全部 key、频道和命令权限，对应 api 配置里的 `redis.username` / `redis.password`。
-- 用户和密码通过 compose `command` 以 `--user ...` 指令注入，密钥只存在于 `.env`，`redis.conf` 可以安全提交到仓库。
-- 健康检查用 `redis-cli --user $REDIS_USER ping`，密码来自容器环境变量 `REDISCLI_AUTH`，不出现在命令行里。
+- Uses Redis 6+ ACLs: the built-in `default` user is disabled, and `REDIS_USER` has access to all keys, channels and commands; it corresponds to `redis.username` / `redis.password` in the api configuration.
+- The user and password are injected as `--user ...` directives through the compose `command`; the secrets live only in `.env`, so `redis.conf` is safe to commit to the repository.
+- The health check runs `redis-cli --user $REDIS_USER ping`, with the password taken from the container environment variable `REDISCLI_AUTH`, so it never appears on the command line.
 
-## 访问方式
+## Access
 
-| 来源 | 地址 | 说明 |
+| From | Address | Notes |
 | --- | --- | --- |
-| `api` / `worker` 容器 | `redis:6379` | 同在 `dexter-network`，用 compose 服务名 |
-| 服务器本机 | `127.0.0.1:6379` | 端口只绑定回环地址，不对公网暴露 |
-| 开发机 | SSH 隧道 | `ssh -L 6379:127.0.0.1:6379 ec2-user@<host>` |
+| `api` / `worker` containers | `redis:6379` | Both on `dexter-network`, using the compose service name |
+| The server itself | `127.0.0.1:6379` | The port binds only to the loopback address and is not exposed to the internet |
+| Development machine | SSH tunnel | `ssh -L 6379:127.0.0.1:6379 ec2-user@<host>` |
 
-容器内交互式访问（密码自动取自 `REDISCLI_AUTH`）：
+Interactive access inside the container (the password is taken from `REDISCLI_AUTH` automatically):
 
 ```bash
 docker exec -it dexter-redis redis-cli --user admin
 ```
 
-## 持久化与内存
+## Persistence and memory
 
-- `redis.conf` 同时开启 RDB 快照和 AOF（`appendfsync everysec`），Redis Streams 中未消费的消息在重启后仍然保留。
-- `maxmemory-policy noeviction` 且默认不设 `maxmemory`：Streams 和缓存 key 不应被静默淘汰。需要限制内存时，先评估机器规格并配好监控，再在 `redis.conf` 中打开 `maxmemory`。
+- `redis.conf` turns on both RDB snapshots and AOF (`appendfsync everysec`), so unconsumed messages in Redis Streams survive a restart.
+- `maxmemory-policy noeviction`, with no `maxmemory` set by default: Streams and cache keys must not be evicted silently. When memory needs a limit, assess the machine's size and set up monitoring first, then turn on `maxmemory` in `redis.conf`.
 
-## 日常运维
+## Day-to-day operations
 
 ```bash
-docker compose logs -f                                                 # 查看日志
-docker exec dexter-redis redis-cli --user admin INFO persistence        # 查看持久化状态
-docker exec dexter-redis redis-cli --user admin BGSAVE                  # 手动触发快照
+docker compose logs -f                                                 # view logs
+docker exec dexter-redis redis-cli --user admin INFO persistence        # view persistence status
+docker exec dexter-redis redis-cli --user admin BGSAVE                  # trigger a snapshot by hand
 docker run --rm -v dexter-redis-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/redis-data.tgz -C /data .                             # 备份数据卷
+  tar czf /backup/redis-data.tgz -C /data .                             # back up the data volume
 ```
 
-- 修改 `redis.conf` 后：`docker compose up -d --force-recreate`（配置以只读方式挂载，`CONFIG REWRITE` 不可用，属预期行为）。
-- 轮换密码：改 `.env` 后 `docker compose up -d` 重建容器，再同步更新 `deploy/api/config.yaml`。
+- After changing `redis.conf`: `docker compose up -d --force-recreate` (the config is mounted read-only, so `CONFIG REWRITE` is unavailable; this is expected).
+- Rotating the password: change `.env`, run `docker compose up -d` to recreate the container, then update `deploy/api/config.yaml` to match.
 
-## 与 CI 的关系
+## Relation to CI
 
-- `.github/workflows/deploy.yml` 只把 `deploy/` rsync 到服务器（排除 `.env`、`.env.example`、`README.md`），不会启动或重启本目录的容器；`redis.conf` 的改动会被同步，但需要人工 `up -d --force-recreate` 才生效。
-- 数据在命名卷 `dexter-redis-data` 中，不在本目录，rsync `--delete` 不会影响数据。
+- `.github/workflows/deploy.yml` only rsyncs `deploy/` to the server (excluding `.env`, `.env.example` and `README.md`); it never starts or restarts the containers in this directory. Changes to `redis.conf` are synced, but only take effect after a manual `up -d --force-recreate`.
+- The data lives in the named volume `dexter-redis-data`, not in this directory, so rsync `--delete` doesn't affect it.

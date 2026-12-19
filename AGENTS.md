@@ -1,197 +1,199 @@
 # AGENTS.md
 
-本文件用于指导 AI 编码助手（Claude Code、Codex 等）在本仓库中工作。这里只放每次都要知道的事实和规则；解释、例子和各功能的机制在 `docs/`，入口见「去哪看」。完整代码规范见 `docs/dev/01-代码规范/`。`CLAUDE.md` 只有一行 `@AGENTS.md`，导入本文件：规则只写在这里，不在 `CLAUDE.md` 里另写一份。
+This file guides AI coding assistants (Claude Code, Codex and others) working in this repository. It holds only the facts and rules you need every time; explanations, examples and how each feature works are in `docs/`, starting from "Where to look". The full code standard is in `docs/dev/01-代码规范/`. `CLAUDE.md` is a single line, `@AGENTS.md`, that imports this file: the rules are written here only, never a second copy in `CLAUDE.md`.
 
-## 项目概览
+## Overview
 
-这是 Go 后端脚手架：起新项目用的模板（`make new-project`）。 <!-- scaffold-only -->
-Dexter 是一个 Go 后端，默认采用 `api + worker` 两个运行单元，基于 DDD 分层架构，支持 gRPC 服务间通信、钱包登录、JWT 认证、WebSocket 实时通信和区块链事件监听。未来业务边界变清晰后，再通过 `make new-service <service-name>` 新增独立 service。
+This is a Go backend scaffold: the template new projects start from (`make new-project`). <!-- scaffold-only -->
+Dexter is a Go backend with two runtime units by default, `api + worker`, built on a DDD layered architecture, with gRPC between services, wallet sign-in, JWT authentication, WebSocket real-time messaging and blockchain event listening. Once business boundaries become clear, add standalone services with `make new-service <service-name>`.
 
-当前仓库提供：
+This repository provides:
 
-- `api`：对外 API 入口，包含 HTTP、WebSocket、gRPC server、用户、认证、API Key 和通知能力。
-- `worker`：后台进程示例，当前用于区块链事件监听，并通过 gRPC 通知 `api`。
-- `pkg`：跨服务共享基础能力，例如配置、日志、错误、HTTP 响应、数据库、Redis、JWT、钱包签名验证。
-- `pkg/proto/gen`：Protobuf 生成代码模块。
+- `api`: the public API entry point, with HTTP, WebSocket, the gRPC server, users, authentication, API keys and notifications.
+- `worker`: an example background process; it currently listens for blockchain events and notifies `api` over gRPC.
+- `pkg`: base capabilities shared across services, such as configuration, logging, errors, HTTP responses, database, Redis, JWT and wallet signature verification.
+- `pkg/proto/gen`: the module of generated Protobuf code.
 
-技术栈：Go workspace（go.work 与各模块统一 go 1.27.4）、Gin、gRPC、Protobuf/buf、PostgreSQL/pgx/sqlc、Redis、go-ethereum、Zap、Viper、OpenTelemetry。依赖组装是手写的（`internal/bootstrap/assemble.go`），不用依赖注入框架。
+Stack: Go workspace (go.work and every module on go 1.27.4), Gin, gRPC, Protobuf/buf, PostgreSQL/pgx/sqlc, Redis, go-ethereum, Zap, Viper, OpenTelemetry. Dependencies are wired by hand (`internal/bootstrap/assemble.go`), with no dependency injection framework.
 
-**语言约定：代码注释默认使用英文**（GoDoc、行内注释、TODO、proto/SQL/Makefile/YAML/shell 注释）；**所有 `.md` 文档和 `docs/api/*.yaml` 里的说明文字使用中文**。
+**Language: documents under `docs/` are in Chinese** (the descriptions in `docs/api/*.yaml` included); **everything else is in English**: code comments (GoDoc, inline comments, TODOs, proto/SQL/Makefile/YAML/shell comments), scripts, configuration, `AGENTS.md`, READMEs outside `docs/`, and commit messages. `README.md` is in English and `README.zh-CN.md` is its Chinese mirror; keep the two in sync.
 
-脚手架本身的注释一律英文，已经确定：在这里改代码不用问。 <!-- scaffold-only -->
-<!-- project-only: **新写的注释用什么语言要先问，当前状态：未确认**。AI 编码助手第一次在本项目写业务代码前，先问开发者以后新写的注释用英文还是中文；确认后把这里的状态改成结果（如「已确认：中文」）并删掉这句要求，同时改掉 `docs/dev/01-代码规范/README.md` 里的同一条（两处一致），之后不再问。选定的语言只用在之后新写的功能和业务代码里；项目建出来时带的英文注释一直保持英文，不翻译，改到那些代码时也不换语言。未确认前按英文写。 -->
+This is settled for the scaffold and for every project created from it: write in English, without asking. <!-- scaffold-only -->
+<!-- project-only: This is settled: new code and comments are written in English too, without asking. -->
 
-## 去哪看
+## Where to look
 
-`docs/` 不会自动读入。动某一块之前，先读对应的那一篇：
+`docs/` is not loaded automatically. Before you touch an area, read the matching document:
 
-| 要了解 | 读 |
+| To understand | Read |
 | --- | --- |
-| 系统怎么搭：运行单元、目录、分层、外部依赖、架构决策 | `docs/architecture.md` |
-| 结构、pkg 准入 | `docs/dev/01-代码规范/01-项目结构与包拆分.md` |
-| 分层、Application 双形态 | `docs/dev/01-代码规范/02-分层架构.md` |
-| 命名、尺寸、错误处理、禁止事项、并发 | `docs/dev/01-代码规范/03-命名与代码风格.md` |
-| URL、统一响应、中间件、OpenAPI 与共享契约 | `docs/dev/01-代码规范/04-HTTP与API.md` |
-| 数据库、缓存、后台任务、日志、配置 | `docs/dev/01-代码规范/05-数据日志与配置.md` |
-| 注释、测试、性能 | `docs/dev/01-代码规范/06-注释测试与性能.md` |
-| 工具链（`new-domain`、`new-service` 等生成命令） | `docs/dev/01-代码规范/07-工具链.md` |
-| 本地怎么装、怎么跑、怎么测 | `docs/dev/02-本地开发.md` |
-| 登录内核：会话与令牌、钱包登录、Passkey、API Key | `docs/features/认证/` |
-| MCP 工具和它的 OAuth 授权；加工具；接客户端与排查 | `docs/features/MCP/`；规范 3.6；`docs/dev/03-MCP接入与排查.md` |
-| 限流、链路追踪与指标 | `docs/features/限流/`、`docs/features/可观测性/` |
-| 用户、通知、链上监听 | `docs/features/` 下对应的目录 |
-| HTTP 接口（唯一事实来源）、对外接口里必须稳定的部分 | `docs/api/openapi.yaml`、`docs/api/contract.yaml` |
-| 文档怎么分类、改了代码该改哪一篇 | `docs/README.md` |
+| How the system is built: runtime units, directories, layers, external dependencies, architecture decisions | `docs/architecture.md` |
+| Structure, what may go into pkg | `docs/dev/01-代码规范/01-项目结构与包拆分.md` |
+| Layers, the two forms of Application | `docs/dev/01-代码规范/02-分层架构.md` |
+| Naming, size, error handling, what is forbidden, concurrency | `docs/dev/01-代码规范/03-命名与代码风格.md` |
+| URLs, the unified response, middleware, OpenAPI and the shared contract | `docs/dev/01-代码规范/04-HTTP与API.md` |
+| Database, cache, background jobs, logging, configuration | `docs/dev/01-代码规范/05-数据日志与配置.md` |
+| Comments, tests, performance | `docs/dev/01-代码规范/06-注释测试与性能.md` |
+| Tooling (generator commands such as `new-domain` and `new-service`) | `docs/dev/01-代码规范/07-工具链.md` |
+| How to install, run and test locally | `docs/dev/02-本地开发.md` |
+| The sign-in core: sessions and tokens, wallet sign-in, Passkey, API keys | `docs/features/认证/` |
+| MCP tools and their OAuth authorization; adding a tool; connecting clients and troubleshooting | `docs/features/MCP/`; code standard 3.6; `docs/dev/03-MCP接入与排查.md` |
+| Rate limiting, tracing and metrics | `docs/features/限流/`, `docs/features/可观测性/` |
+| Users, notifications, on-chain listening | The matching directory under `docs/features/` |
+| The HTTP API (single source of truth), the parts of the public API that must stay stable | `docs/api/openapi.yaml`, `docs/api/contract.yaml` |
+| How docs are categorized, which document to update after a code change | `docs/README.md` |
 
-## 文档
+## Docs
 
-文档在 `docs/`，分类和写法见 `docs/README.md`。改了代码，同一次改动里更新文档，不留到以后：
+Docs live in `docs/`; how they are categorized and written is in `docs/README.md`. When you change code, update the docs in the same change, not later:
 
-- 行为变了：改 `docs/features/` 下对应的那一篇。加了新的业务域：新建一篇。
-- 接口增、改、删：更新 `docs/api/`（先改 `openapi.yaml`，见「必须守住的规则」）。
-- 有下游看得见的变化：在 `docs/changelog/` 这个月的文件里加一行。
-- 收尾前跑 `make docs-check`（`make lint` 也会跑它），它不过就不算做完。
+- Behavior changed: update the matching document under `docs/features/`. A new business domain: write a new one.
+- An endpoint added, changed or removed: update `docs/api/` (change `openapi.yaml` first, see "Rules that must hold").
+- A change visible downstream: add a line to this month's file in `docs/changelog/`.
+- Before wrapping up, run `make docs-check` (`make lint` runs it too); the work isn't done until it passes.
 
-## 常用命令
+Keep `README.md` (English) and `README.zh-CN.md` (Chinese) in sync: when commands, directories or public capabilities change, update both.
 
-| 命令 | 用途 |
+## Common commands
+
+| Command | Purpose |
 | --- | --- |
-| `make help` | 查看所有命令 |
-| `make install-tools` | 安装 air、buf、sqlc、golangci-lint |
-| `make mod` | 同步 workspace 和所有模块依赖 |
-| `make run api` / `make run worker` | 热重载启动指定服务 |
-| `make proto` | 在 `pkg/proto` 下生成 Protobuf 代码 |
-| `make sqlc` | 根据 `sqlc.yaml` 生成类型安全的数据访问代码 |
-| `make fmt` | 对 `pkg`、`pkg/proto/gen` 和所有服务运行 `go fmt` 和 `golangci-lint fmt`（按规范 5.2 排 import 分组，配置在 `.golangci.yml`） |
-| `make lint` | 对 `pkg`、`pkg/proto/gen` 和所有服务运行 `golangci-lint` |
-| `make test` | 运行共享包和所有服务测试（含接口规范与共享契约的同步测试）；需要真实数据库的测试在没有 `TEST_DATABASE_URL` 时跳过 |
-| `make test-db` | 起一个一次性的 PostgreSQL 容器，跑需要真实数据库的测试（repository、事务、组装的启动测试），跑完删除 |
-| `make contract-check` | 比较 `docs/api/contract.yaml` 与同级目录下另外四个仓库（其它后端脚手架和 `dexter-vite`、`dexter-frontend`）的副本 <!-- scaffold-only --> |
-| `make style-check` | 比较和 `dexter-full` 共用的两篇代码规范，母本在这里（`make lint` 也会跑） <!-- scaffold-only --> |
-| `make docs-check` | 对照代码检查 `docs/`：分类、过期的路径、没写文档的接口和业务域。用的是 dx-docs skill 的检查，没装时跳过 |
-| `make build-all` | 编译所有服务 |
-| `make build SERVICE=api` | 编译指定服务 |
-| `make clean` | 清理各服务的 `bin/` 和 `tmp/` |
-| `make init-sql` | 按文件名顺序执行 `migrations/*.sql` 初始化外部 PostgreSQL（每个文件自带事务、可重复执行；已部署库的结构变更走 `migrations/upgrades/`） |
-| `make jwt-key` | 生成一把令牌签名密钥（Ed25519），连同公钥、密钥 ID 和单行形式一起打印（`services/api/cmd/jwtkey`） |
-| `make new-service payment-service` | 给这个工作区加一个服务：精简骨架（分层、手写组装、中间件链、健康检查、测试） |
-| `make new-domain order` | 按 `migrations/` 里的建表语句，在 api 服务里生成一个业务域（sqlc、repository、service、DTO、handler、路由、测试、OpenAPI）；还没有表时先写一份起始迁移脚本 |
-| `make new-project NAME=shop DIR=../shop` | 从这个脚手架创建一个新项目：拷贝、改名、`git init`（可选 `MODULE=`、`TITLE=`） <!-- scaffold-only --> |
-| `make check-new-project` | 在临时目录里建一个新项目，检查里面没有脚手架的痕迹（`make lint` 也会跑） <!-- scaffold-only --> |
-| `make standalone-service NAME=indexer DIR=../other/services/indexer` | 在别的仓库里建一个自带依赖的独立服务（可选 `MODULE=`、`WITH="infra/database"`） <!-- scaffold-only --> |
-| `make standalone-package DIR=../other/services/indexer WITH=infra/database` | 给这样的服务后补 `pkg/` 基础包 <!-- scaffold-only --> |
-| `make deps-check` / `make deps-upgrade` / `make deps-upgrade-patch` | 检查/升级各模块依赖 |
-| `cd deploy/<unit> && docker compose up -d` | 单机部署某个运行单元（`traefik`/`api`/`worker`/`postgres`/`redis`，见 `deploy/`） |
+| `make help` | List all commands |
+| `make install-tools` | Install air, buf, sqlc, golangci-lint |
+| `make mod` | Sync the workspace and the dependencies of every module |
+| `make run api` / `make run worker` | Start the given service with hot reload |
+| `make proto` | Generate Protobuf code under `pkg/proto` |
+| `make sqlc` | Generate type-safe data access code from `sqlc.yaml` |
+| `make fmt` | Run `go fmt` and `golangci-lint fmt` on `pkg`, `pkg/proto/gen` and every service (import groups ordered per code standard 5.2, configured in `.golangci.yml`) |
+| `make lint` | Run `golangci-lint` on `pkg`, `pkg/proto/gen` and every service |
+| `make test` | Run the tests of the shared packages and every service (including the tests that keep the API spec and the shared contract in sync); tests that need a real database are skipped without `TEST_DATABASE_URL` |
+| `make test-db` | Start a throwaway PostgreSQL container, run the tests that need a real database (repositories, transactions, the wiring startup test), then remove it |
+| `make contract-check` | Compare `docs/api/contract.yaml` with the copies in the four other repositories in sibling directories (the other backend scaffolds, `dexter-vite` and `dexter-frontend`) <!-- scaffold-only --> |
+| `make style-check` | Compare the two code-standard chapters shared with `dexter-full`, whose master copy is here (`make lint` runs it too) <!-- scaffold-only --> |
+| `make docs-check` | Check `docs/` against the code: categories, stale paths, endpoints and business domains with no docs. Uses the dx-docs skill's check; skipped when it isn't installed |
+| `make build-all` | Build every service |
+| `make build SERVICE=api` | Build the given service |
+| `make clean` | Remove each service's `bin/` and `tmp/` |
+| `make init-sql` | Run `migrations/*.sql` in file-name order to initialize an external PostgreSQL (each file has its own transaction and can be rerun; schema changes to deployed databases go through `migrations/upgrades/`) |
+| `make jwt-key` | Generate a token signing key (Ed25519) and print it with its public key, key ID and single-line form (`services/api/cmd/jwtkey`) |
+| `make new-service payment-service` | Add a service to this workspace: a lean skeleton (layers, hand wiring, middleware chain, health check, tests) |
+| `make new-domain order` | Generate a business domain in the api service from its `CREATE TABLE` in `migrations/` (sqlc, repository, service, DTO, handler, routes, tests, OpenAPI); when there is no table yet, write a starter migration first |
+| `make new-project NAME=shop DIR=../shop` | Create a new project from this scaffold: copy, rename, `git init` (optional `MODULE=`, `TITLE=`) <!-- scaffold-only --> |
+| `make check-new-project` | Create a new project in a temporary directory and check that no trace of the scaffold is left in it (`make lint` runs it too) <!-- scaffold-only --> |
+| `make standalone-service NAME=indexer DIR=../other/services/indexer` | Create, in another repository, a standalone service that carries its own dependencies (optional `MODULE=`, `WITH="infra/database"`) <!-- scaffold-only --> |
+| `make standalone-package DIR=../other/services/indexer WITH=infra/database` | Add `pkg/` base packages to such a service later <!-- scaffold-only --> |
+| `make deps-check` / `make deps-upgrade` / `make deps-upgrade-patch` | Check/upgrade the dependencies of every module |
+| `cd deploy/<unit> && docker compose up -d` | Deploy one runtime unit on a single host (`traefik`/`api`/`worker`/`postgres`/`redis`, see `deploy/`) |
 
-开发工具默认从 `~/go/bin` 调用，例如 `~/go/bin/air`、`~/go/bin/sqlc`、`~/go/bin/golangci-lint`。升级 Go 版本后需重新执行 `make install-tools`：golangci-lint 这类做类型检查的工具必须用不低于模块 `go` 指令的工具链编译，否则无法加载代码。
+Development tools are called from `~/go/bin` by default, e.g. `~/go/bin/air`, `~/go/bin/sqlc`, `~/go/bin/golangci-lint`. After upgrading Go, rerun `make install-tools`: type-checking tools such as golangci-lint must be built with a toolchain no older than the modules' `go` directive, or they can't load the code.
 
-## 架构与分层
+## Architecture and layers
 
-两个运行单元：`api`（HTTP、WebSocket、gRPC server；认证、用户、API Key、通知、MCP）和 `worker`（链上事件监听，经 gRPC 通知 `api`）。扁平 mono-repo，每个模块独立 `go.mod`，根目录 `go.work` 聚合：`pkg`（`dexter/pkg`）、`pkg/proto/gen`（`dexter/pkg/proto`）、`services/api`、`services/worker`。
+Two runtime units: `api` (HTTP, WebSocket, gRPC server; authentication, users, API keys, notifications, MCP) and `worker` (listens for on-chain events and notifies `api` over gRPC). A flat mono-repo: each module has its own `go.mod`, aggregated by `go.work` at the root: `pkg` (`dexter/pkg`), `pkg/proto/gen` (`dexter/pkg/proto`), `services/api`, `services/worker`.
 
-服务内部按职责依赖，禁止向上或跨层：
+Inside a service, dependencies follow responsibility; never upward or across layers:
 
-| 层 | 职责 | 允许依赖 | 禁止依赖 |
+| Layer | Responsibility | May depend on | Must not depend on |
 | --- | --- | --- | --- |
-| Transport（`internal/transport`） | 请求解析、响应组装、错误映射、DTO | Application、Domain | Infrastructure |
-| Application（`internal/application`） | 业务规则、跨领域编排、事务边界 | Domain、共享基础工具 | Transport、Infrastructure 的具体类型 |
-| Domain（`internal/domain`） | Entity、Value Object、Repository 接口、领域错误 | 标准库、共享基础工具 | 任何其他层 |
-| Infrastructure（`internal/infrastructure`） | 实现 Domain 接口：数据库、缓存、外部服务 | Domain、`pkg/infra` | 上层代码 |
-| Bootstrap（`internal/bootstrap`） | 加载配置、手写组装 | 以上全部 | 业务规则 |
+| Transport (`internal/transport`) | Request parsing, response building, error mapping, DTOs | Application, Domain | Infrastructure |
+| Application (`internal/application`) | Business rules, cross-domain orchestration, transaction boundaries | Domain, shared base utilities | Concrete types of Transport and Infrastructure |
+| Domain (`internal/domain`) | Entities, value objects, repository interfaces, domain errors | Standard library, shared base utilities | Any other layer |
+| Infrastructure (`internal/infrastructure`) | Implements Domain interfaces: database, cache, external services | Domain, `pkg/infra` | Upper-layer code |
+| Bootstrap (`internal/bootstrap`) | Loads configuration, wires by hand | All of the above | Business rules |
 
-- 默认不因为一个新模块就拆 service：业务还在同一个部署单元内时，在 `api/internal` 里按 application / domain 分包。
-- Application 有两种形态，不设独立的 `service` 目录层：单领域用 `Service`（接口 + 未导出实现 + `NewService`）；跨领域或要事务用 `{Business}UseCase` + `txManager.WithTx`。Service 形态不注入别的 application Service；UseCase 依赖别的 application 包时，在自己包里定义窄接口，由 bootstrap 注入。
-- 组装是手写的：新组件在 `bootstrap/assemble.go` 的 `InitializeApp` 里、它依赖的东西之后构造，不引入依赖注入框架；加了组件就在 `bootstrap/assemble_test.go` 里加一个会经过它的请求。
-- 进 `pkg` 要三条同时满足：至少 2 个 service 实际在用、行为必须跨服务逐字节一致、不带任何 service 的业务状态。`pkg` 下不放 `main` 包。
+- By default, don't split off a service just for a new module: while the business still lives in one deployment unit, split packages by application / domain inside `api/internal`.
+- Application has two forms, with no separate `service` directory layer: a single domain uses `Service` (interface + unexported implementation + `NewService`); work across domains or inside a transaction uses `{Business}UseCase` + `txManager.WithTx`. A Service doesn't get other application Services injected; when a UseCase depends on another application package, it defines a narrow interface in its own package, injected by bootstrap.
+- Wiring is by hand: construct a new component in `InitializeApp` in `bootstrap/assemble.go`, after the things it depends on, without bringing in a dependency injection framework; when you add a component, add a request that goes through it to `bootstrap/assemble_test.go`.
+- Code goes into `pkg` only when all three hold: at least 2 services actually use it, its behavior must be byte-for-byte identical across services, and it carries no service's business state. No `main` packages under `pkg`.
 
-## 必须守住的规则
+## Rules that must hold
 
-每条后面的原因、例子和回归测试在「去哪看」列的文档里。
+The reasons, examples and regression tests behind each rule are in the documents listed under "Where to look".
 
 ### HTTP
 
-- 响应只用 `dexter/pkg/http/response`：成功直接返回对象，不包 `data`；不用 `gin.H`，不直接 `c.JSON()`，不在 handler 里手拼错误体。
-- Handler 只做参数解析、调用 application、错误映射和响应。业务和基础设施错误用 `_ = c.Error(err)` 交给 ErrorHandler，不要把任意错误都答成 404。
-- 新增领域哨兵错误要在 `middleware/error_handler.go` 的 `toAppError` 登记，否则客户端收到的是 500。
-- 错误的 `reason` 集中定义在 `pkg/core/errors/codes.go`，UPPER_SNAKE_CASE，发布后不改名、不复用；响应里的文案一律英文，不引入数字业务码。
-- 校验失败一律答 400 / `INVALID_REQUEST`：`response.BadRequest(c, validator.FormatValidationError(err))`。
-- 列表没有数据返回 `[]`，不是 `null`；指针类型的响应字段带 `omitempty`；分页用 `dto/common.PageRequest` 和 `PageResponse`。
-- 改接口的顺序：先改 `docs/api/openapi.yaml`，再改路由和 DTO，最后 `make test`。新 DTO 登记到 `router/openapi_test.go`。直接跑 `go test` 时加 `-count=1`，测试缓存看不到 YAML 的改动。
-- `docs/api/contract.yaml` 是对外接口里必须稳定的部分，契约测试按它检查：改它就是改对外约定，先想清楚调用方。
-- `docs/api/contract.yaml` 在各脚手架仓库里逐字节相同：改一份，拷到其它仓库，`make contract-check`。 <!-- scaffold-only -->
-- `GET /health` 的响应结构是和前端、网关共用的约定：新增依赖在 `bootstrap.ProvideHealthHandler` 里加探针，不改结构。
+- Responses go only through `dexter/pkg/http/response`: a success returns the object itself, not wrapped in `data`; no `gin.H`, no direct `c.JSON()`, no hand-built error bodies in handlers.
+- Handlers only parse parameters, call application, map errors and respond. Hand business and infrastructure errors to the ErrorHandler with `_ = c.Error(err)`; don't answer every error with 404.
+- Register a new domain sentinel error in `toAppError` in `middleware/error_handler.go`, or clients get a 500.
+- Error `reason`s are defined in one place, `pkg/core/errors/codes.go`, in UPPER_SNAKE_CASE; once released they are never renamed or reused. All text in responses is in English; no numeric business codes.
+- A validation failure is always 400 / `INVALID_REQUEST`: `response.BadRequest(c, validator.FormatValidationError(err))`.
+- An empty list returns `[]`, not `null`; pointer fields in responses carry `omitempty`; pagination uses `dto/common.PageRequest` and `PageResponse`.
+- Order for changing an endpoint: change `docs/api/openapi.yaml` first, then the routes and DTOs, then `make test`. Register new DTOs in `router/openapi_test.go`. When running `go test` directly, add `-count=1`: the test cache doesn't see YAML changes.
+- `docs/api/contract.yaml` is the part of the public API that must stay stable, and the contract tests check against it: changing it changes the public agreement, so think about the callers first.
+- `docs/api/contract.yaml` is byte-for-byte identical across the scaffold repositories: change one, copy it to the others, run `make contract-check`. <!-- scaffold-only -->
+- The response shape of `GET /health` is an agreement shared with the frontend and the gateway: for a new dependency, add a probe in `bootstrap.ProvideHealthHandler`; don't change the shape.
 
-### 中间件与认证
+### Middleware and authentication
 
-- 中间件链在 `router.Setup` 里用 `r.Use` 全局注册，不改回逐路由追加（CORS 预检会得到 404）。新增要给前端读的响应头，加进 `middleware/cors.go` 的 `exposedHeaders`。
-- `recover()` 必须由 defer 的函数直接调用，包进辅助函数里它永远返回 nil。
-- 认证中间件（令牌、API Key、MCP）只把凭证问题答成 401；其余错误（数据库、会话存储故障）交给 ErrorHandler 答 500，否则后端故障时客户端会把有效会话当成过期而登出。
-- 所有登录方式都通过 `application/session` 的 `Start` 开会话：不自己签令牌，不碰 `SessionStore`。新增登录方式是一个新的 application 包，依赖本包定义的 `SessionStarter` 窄接口。登录成功后经本包定义的 `LoginRecorder` 窄接口调 `user.Service.RecordLogin`，不直接调 repository 的 `UpdateLastLogin`。
-- 令牌的签名和验签只走 `pkg/auth/jwt`，不在别处直接调 JWT 库。轮换密钥时把旧公钥放进 `jwt.previous_public_keys`，不要放进 `jwt.trusted_public_keys`。
-- 一种令牌用途对应一种 `session.Kind`，不同 Kind 的令牌互不通用；新增用途另起一种。
-- 钱包登录的消息由服务端生成，一条只能试一次：不让客户端决定用户签什么，不放宽「一次性」。
-- `passkey.rp_id` 一旦有用户注册就不能改。
-- `/mcp` 只认 API Key 和用户通过 OAuth 授权的令牌，**不接受浏览器的会话令牌**，不要加回去。工具永远以通过认证的用户身份执行，不接受参数指定用户；工具名不改；加工具按规范 3.6，加第一个会改数据的工具前先定授权范围。
-- MCP 的 OAuth：确认 `client_id` 存在、`redirect_uri` 是它登记过的之前，不向 `redirect_uri` 跳转；待同意的请求和授权码取出即删；不为开发方便放宽抓取客户端元数据时的地址检查。
-- 限流器出错或超时时放行并记日志。部署在反向代理后必须配 `server.trusted_proxies`。新增发放令牌的接口，在路由上加 `limited`。
-- 新的入站适配器自己开 span。span 上不放请求头、查询串、请求体和参数值，所以 SQL 里的值全部用占位符。业务代码打日志用 `logger.Ctx(ctx)`。
+- The middleware chain is registered globally with `r.Use` in `router.Setup`; don't go back to appending it per route (CORS preflights would get 404). For a new response header the frontend needs to read, add it to `exposedHeaders` in `middleware/cors.go`.
+- `recover()` must be called directly by the deferred function; wrapped in a helper it always returns nil.
+- Authentication middleware (token, API key, MCP) answers 401 only for credential problems; other errors (database, session store failures) go to the ErrorHandler as 500, or during a backend outage clients would treat valid sessions as expired and sign out.
+- Every sign-in method opens its session through `Start` in `application/session`: it doesn't sign tokens itself or touch the `SessionStore`. A new sign-in method is a new application package that depends on the narrow `SessionStarter` interface defined in that package. After a successful sign-in, it calls `user.Service.RecordLogin` through the narrow `LoginRecorder` interface defined in that package, not the repository's `UpdateLastLogin` directly.
+- Tokens are signed and verified only through `pkg/auth/jwt`; don't call a JWT library directly anywhere else. When rotating keys, put the old public key in `jwt.previous_public_keys`, not in `jwt.trusted_public_keys`.
+- One token purpose maps to one `session.Kind`; tokens of different Kinds are not interchangeable. A new purpose gets a new Kind.
+- The wallet sign-in message is generated by the server and can be tried only once: don't let the client decide what the user signs, and don't relax "single use".
+- `passkey.rp_id` can't change once any user has registered.
+- `/mcp` accepts only API keys and tokens the user granted through OAuth; **it does not accept browser session tokens**, don't add them back. Tools always run as the authenticated user and never take a parameter naming a user; tool names don't change; add tools per code standard 3.6, and settle the authorization scope before adding the first tool that changes data.
+- MCP's OAuth: don't redirect to `redirect_uri` before confirming that `client_id` exists and that `redirect_uri` is one it registered; pending consent requests and authorization codes are deleted as they are taken; don't relax the address check when fetching client metadata for development convenience.
+- When the rate limiter errors or times out, let the request through and log it. Behind a reverse proxy, `server.trusted_proxies` must be set. For a new endpoint that issues tokens, add `limited` on its route.
+- A new inbound adapter opens its own span. Spans carry no request headers, query strings, request bodies or parameter values, so every value in SQL uses a placeholder. Business code logs with `logger.Ctx(ctx)`.
 
-### 数据与运行时
+### Data and runtime
 
-- 默认 pgx + sqlc + 显式 SQL，不引入 ORM。查询写在 `sqlc/queries/*.sql`，改完 `make sqlc`。
-- 主键是应用层生成的 UUIDv7，由 repository 在 Create 时赋值。
-- Repository 只做数据访问，把数据库错误翻译成领域哨兵错误；application 和 handler 不依赖 sqlc 生成的类型。事务边界在 UseCase，repository 用 `database.GetQuerier(ctx, pool)`。
-- Repository 和事务管理器的测试对着真实的 PostgreSQL（`dbtest.New`，`make test-db`），不 mock pgx。
-- 建表脚本一张表一个文件；已部署库的结构变更走 `migrations/upgrades/`。
-- Redis key 集中定义在 domain 的 `cache.go`，不在业务流程里拼字面量；不缓存密钥、完整 token 的明文。
-- 后台 goroutine 要有关闭路径，错误不静默丢弃。「DB 认领前已有不可逆外部副作用」的任务单副本部署。
-- 配置走 `pkg/core/config` 的 `Load`。任何字段都可以用环境变量设（`database.password` → `DATABASE_PASSWORD`），密码不进配置文件。新增配置同步示例配置、部署配置和文档。
+- Default to pgx + sqlc + explicit SQL; no ORM. Queries go in `sqlc/queries/*.sql`; run `make sqlc` after changing them.
+- Primary keys are UUIDv7 generated in the application, assigned by the repository on Create.
+- Repositories only access data and translate database errors into domain sentinel errors; application and handlers don't depend on sqlc-generated types. Transaction boundaries are in UseCases; repositories use `database.GetQuerier(ctx, pool)`.
+- Repository and transaction manager tests run against a real PostgreSQL (`dbtest.New`, `make test-db`); don't mock pgx.
+- One table per schema script; schema changes to deployed databases go through `migrations/upgrades/`.
+- Redis keys are defined in one place, the domain's `cache.go`; don't build literals in business flows. Don't cache secrets or full tokens in plain text.
+- Background goroutines need a shutdown path, and their errors are never silently dropped. Jobs with an irreversible external side effect before the DB claim are deployed as a single replica.
+- Configuration goes through `Load` in `pkg/core/config`. Any field can be set by an environment variable (`database.password` → `DATABASE_PASSWORD`); passwords don't go into config files. For new configuration, update the example config, the deployment config and the docs too.
 
-### 生成器
+### Generators
 
-- 新增业务域：先在 `migrations/` 写建表脚本，再 `make new-domain <名字>`。不要删除或移动 `// +scaffold:` 标记，生成器靠它们找位置。
-- 表要符合的形状和生成的范围，见 `docs/dev/01-代码规范/07-工具链.md`。
-- `make new-project` 建出的项目里不留脚手架的任何痕迹：只属于脚手架的行或段落加 `scaffold-only` 标记，新项目里要换一种说法的写成 `<!-- project-only: … -->`，规则见同一篇第 13 章；改完脚手架的文档或注释跑 `make check-new-project`。 <!-- scaffold-only -->
+- New business domain: write the `CREATE TABLE` script in `migrations/` first, then `make new-domain <name>`. Don't delete or move the `// +scaffold:` markers; the generator finds its insertion points by them.
+- The shape a table must have and what gets generated: see `docs/dev/01-代码规范/07-工具链.md`.
+- A project created by `make new-project` keeps no trace of the scaffold: lines or sections that belong only to the scaffold carry the `scaffold-only` marker, and wording a new project needs instead is written as `<!-- project-only: … -->`; the rules are in chapter 13 of the same document. After changing the scaffold's docs or comments, run `make check-new-project`. <!-- scaffold-only -->
 
-## 代码风格与测试
+## Code style and tests
 
-完整规范在 `docs/dev/01-代码规范/`，这里是最常用到的：
+The full standard is in `docs/dev/01-代码规范/`; here is what comes up most:
 
-- 规范的第 4、5 章（`03-命名与代码风格.md`）和第 10–12 章（`06-注释测试与性能.md`）与 `dexter-full` 逐字节相同，母本在这里：改这两篇时先改这边，原样拷过去，跑 `make style-check`。 <!-- scaffold-only -->
+- Chapters 4 and 5 (`03-命名与代码风格.md`) and chapters 10–12 (`06-注释测试与性能.md`) of the standard are byte-for-byte identical with `dexter-full`, and the master copy is here: when changing either, change it here first, copy it over unchanged, and run `make style-check`. <!-- scaffold-only -->
 
-- 尺寸参考值：函数 50 行、文件 500 行、行宽 120、参数 5 个、嵌套 4 层。是提醒不是硬限制，不为凑行数把线性的流程切碎。
-- 命名：包名小写并与目录一致；`Service` 接口 + 未导出 `service` + `NewService`，或 `{Business}UseCase`；`{Domain}Handler`；未导出 `{domain}Repository`（构造函数返回 domain 接口）；bootstrap 里读配置、做校验的构造函数用 `Provide` 前缀。
-- 错误：检查紧跟调用，用 `fmt.Errorf("context: %w", err)` 包装；匹配用 `errors.Is` 和 `errors.AsType[T]`，不用 `==` 或类型断言。
-- 不用 `init()`（注册驱动除外）、`panic`（不可恢复的初始化除外）、全局可变变量、裸 `return`；不硬编码环境相关的配置、密钥和地址；日志不带密码、令牌、私钥、完整 API key。
-- import 分三组：标准库、本项目、第三方。注释精简，导出符号写 GoDoc，复杂流程用步骤编号。
-- 测试命名 `Test + 函数名/类型_方法名 + 场景`，优先表驱动，按 Arrange / Act / Assert 写；不依赖执行顺序，不共享可变状态。
-- 不用 `time.Sleep` 等异步流程：用 `testing/synctest`；HTTP / WebSocket 端到端用 `httptest.NewTestServer`。
-- 不做真实的外部调用，数据访问层除外；多个测试包共用的内存实现放 `internal/testkit/`。
-- 覆盖率目标：Domain 90%、Application 80%、Handler 70%。
+- Size guidelines: functions 50 lines, files 500 lines, line width 120, 5 parameters, 4 levels of nesting. These are reminders, not hard limits; don't chop a linear flow apart to hit a line count.
+- Naming: package names are lower case and match the directory; `Service` interface + unexported `service` + `NewService`, or `{Business}UseCase`; `{Domain}Handler`; unexported `{domain}Repository` (the constructor returns the domain interface); constructors in bootstrap that read and validate configuration take the `Provide` prefix.
+- Errors: check right after the call, wrap with `fmt.Errorf("context: %w", err)`; match with `errors.Is` and `errors.AsType[T]`, not `==` or type assertions.
+- No `init()` (except registering drivers), no `panic` (except unrecoverable initialization), no mutable globals, no naked `return`; no hard-coded environment-specific configuration, secrets or addresses; logs never carry passwords, tokens, private keys or full API keys.
+- Imports in three groups: standard library, this project, third party. Keep comments brief, write GoDoc for exported symbols, number the steps of complex flows.
+- Test names are `Test + function name/Type_Method + scenario`; prefer table-driven tests, written as Arrange / Act / Assert; don't depend on execution order or share mutable state.
+- Don't wait for async flows with `time.Sleep` and the like: use `testing/synctest`; end-to-end HTTP / WebSocket tests use `httptest.NewTestServer`.
+- No real external calls, except in the data access layer; in-memory implementations shared by several test packages go in `internal/testkit/`.
+- Coverage targets: Domain 90%, Application 80%, Handler 70%.
 
-## 开发约定
+## Development conventions
 
-- 每次修改 Go 代码后运行 `make fmt` 和 `make lint`；通常先 `make fmt`，再 `make lint`。
-- 涉及业务逻辑、接口行为、数据模型、消息、链监听、安全认证或共享包的改动，应运行 `make test`。
-- 新增或修改 sqlc 查询后必须运行 `make sqlc`，再运行 `make fmt`、`make lint`、`make test`。
-- 如果因为环境或依赖问题无法运行命令，需要在回复中明确说明原因。
-- 新增公共逻辑前先查现有实现，优先复用本仓库已有模式，不要引入重复工具函数。
-- 不为了「未来可能需要」提前创建抽象。只有出现实际复用、边界隔离或复杂度下降时才抽象。
-- 复杂业务涉及多个业务模块、外部系统、状态流转或多步骤事务时，可以引入合适的设计模式，例如 Facade、Strategy、Factory、State Machine、Unit of Work、Domain Event、Saga/Process Manager。
-- 使用设计模式必须服务当前复杂度，需要能说明它解决了什么问题，例如隔离变化、减少分支、统一事务边界、降低耦合或提升可测试性。
-- 跨多个 service 或业务模块的业务流程应有明确编排层，不要让 HTTP 路由直接串联多个 repository 或外部调用。
-- 固定协议值、错误 reason、Redis key 前缀、权限名等稳定常量应集中定义在对应模块，不要散落在业务流程中。
-- 异步或并发代码中不要调用不受控的阻塞 I/O；外部调用应设置超时、取消和错误处理。
+- After every Go change, run `make fmt` and `make lint`; usually `make fmt` first, then `make lint`.
+- Changes touching business logic, API behavior, data models, messages, chain listening, security and authentication, or shared packages should run `make test`.
+- After adding or changing sqlc queries, you must run `make sqlc`, then `make fmt`, `make lint` and `make test`.
+- If a command can't be run because of the environment or dependencies, say why explicitly in your reply.
+- Before adding shared logic, look for an existing implementation first; prefer reusing the patterns this repository already has, and don't introduce duplicate utility functions.
+- Don't create abstractions in advance because they "might be needed later". Abstract only when there is real reuse, a boundary to isolate, or a drop in complexity.
+- When complex business logic involves several business modules, external systems, state transitions or multi-step transactions, a suitable design pattern may be introduced, such as Facade, Strategy, Factory, State Machine, Unit of Work, Domain Event, Saga/Process Manager.
+- A design pattern must serve the current complexity, and you must be able to say what problem it solves, e.g. isolating change, reducing branching, unifying transaction boundaries, lowering coupling or improving testability.
+- Business flows that span several services or business modules should have a clear orchestration layer; don't let HTTP routes chain several repositories or external calls directly.
+- Stable constants such as fixed protocol values, error reasons, Redis key prefixes and permission names should be defined in one place in the owning module, not scattered across business flows.
+- Don't make uncontrolled blocking I/O calls in async or concurrent code; external calls need timeouts, cancellation and error handling.
 
-## 边界
+## Boundaries
 
-- 提交代码前必须先询问用户是否需要 commit；用户明确要求 commit 后，默认同时允许 push，无需再次询问。
-- 在默认分支上先开分支，除非用户明确要求直接在当前分支提交。
-- 提交信息使用 Conventional Commit 前缀 + 中文说明，前缀必须是 `feat:`、`fix:`、`docs:`、`refactor:`、`chore:` 等类型之一。
-- 简单改动可用单行提交信息，例如 `fix: 修复B端错误响应中文化`。
-- 非平凡改动使用多行格式：第一行 `type: 中文标题`，空一行后用中文 `- ` bullet 列出关键改动点，文件或模块名用反引号标注。
-- 从 GitHub issue 开始定位并修复的问题，修复验证通过后要在 GitHub 关闭对应 issue，并在关闭备注里写明修复提交与验证命令。
-- 服务间同步调用优先使用 gRPC；异步调用走事件；不拿共享数据库当服务间通信通道，独立服务有明确表权限与边界。
-- 服务间 gRPC 的认证、加密和链路传递统一用 `pkg/grpc/grpcutil`：server 用 `ServerOptions`（每次调用一个 server span，再过拦截器链：panic 恢复 → 服务令牌校验，一元和流式都有），client 用 `DialOptions`（每次调用一个 client span，自动带上 `authorization: Bearer <token>` 和 `traceparent`）。不要直接写 `grpc.NewServer()` 或 `insecure.NewCredentials()`。`grpc.auth_token` 是调用方和被调方共享的令牌：release 模式下 `api` 没有至少 32 位的令牌就拒绝启动（`bootstrap.ProvideGRPCServer`），`worker` 配同一个值。`grpc.tls` 可选：不开时令牌是明文传输，只适合私有网络；server 配了 `ca_file` 就是双向 TLS。
-- 修改架构说明、命令、目录或服务边界时，同步更新本文件（`CLAUDE.md` 只导入本文件，不用改）；涉及代码规范的改动同步更新 `docs/dev/01-代码规范/`。
-- 往本文件加内容前先想它是不是每个会话都要知道：是规则就写一句并指向 `docs/`，解释、例子和机制写进 `docs/`。本文件保持在 200 行以内。
+- Before committing, always ask the user whether they want a commit; once the user explicitly asks for a commit, pushing is allowed too by default, without asking again.
+- On the default branch, create a branch first, unless the user explicitly asks to commit on the current branch.
+- Commit messages use a Conventional Commit prefix + an English description; the prefix must be one of the types `feat:`, `fix:`, `docs:`, `refactor:`, `chore:` and so on.
+- A simple change can use a one-line commit message, e.g. `fix: localize B-side error responses`.
+- A non-trivial change uses the multi-line format: first line `type: English title`, then a blank line, then English `- ` bullets listing the key changes, with file or module names in backticks.
+- For a problem located and fixed starting from a GitHub issue, close that issue on GitHub once the fix is verified, and note the fixing commit and the verification commands in the closing comment.
+- Synchronous calls between services prefer gRPC; asynchronous calls go through events; a shared database is not a channel between services, and standalone services have clear table permissions and boundaries.
+- gRPC between services gets authentication, encryption and trace propagation from `pkg/grpc/grpcutil`: servers use `ServerOptions` (one server span per call, then the interceptor chain: panic recovery → service token check, for both unary and streaming calls), clients use `DialOptions` (one client span per call, automatically carrying `authorization: Bearer <token>` and `traceparent`). Don't write `grpc.NewServer()` or `insecure.NewCredentials()` directly. `grpc.auth_token` is the token shared by caller and callee: in release mode `api` refuses to start without a token of at least 32 characters (`bootstrap.ProvideGRPCServer`), and `worker` is configured with the same value. `grpc.tls` is optional: without it the token travels in plain text, fit only for a private network; a server with `ca_file` configured uses mutual TLS.
+- When changing the architecture description, commands, directories or service boundaries, update this file in the same change (`CLAUDE.md` only imports this file and needs no change); changes to the code standard also update `docs/dev/01-代码规范/`.
+- Before adding to this file, ask whether every session needs to know it: if it's a rule, write one sentence and point to `docs/`; explanations, examples and mechanisms go in `docs/`. Keep this file under 200 lines.

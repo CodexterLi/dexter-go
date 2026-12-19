@@ -1,56 +1,56 @@
 # {{name}}
 
-TODO：一句话说明这个服务做什么。
+TODO: say in one sentence what this service does.
 
-一个自成一体的 Go 服务（模块 `{{module}}`）：分层、手写组装、配置、日志、统一的响应与错误格式、健康检查。规则见 [`AGENTS.md`](AGENTS.md)。
+A self-contained Go service (module `{{module}}`): layers, hand wiring, configuration, logging, a unified response and error format, a health check. The rules are in [`AGENTS.md`](AGENTS.md).
 
-## 运行
+## Run
 
 ```bash
-make dev    # 热重载，需要 ~/go/bin/air
+make dev    # hot reload, needs ~/go/bin/air
 ```
 
 ```bash
-make run    # 直接启动
+make run    # start directly
 ```
 
 ```bash
 curl http://localhost:8080/health
 ```
 
-配置在 `config/config.yaml`，每一项都可以用环境变量覆盖（`server.port` → `SERVER_PORT`）。密码和密钥不要写进提交的配置。
+Configuration is in `config/config.yaml`; every entry can be overridden by an environment variable (`server.port` → `SERVER_PORT`). Don't write passwords or secrets into committed configuration.
 
-所在仓库有 `go.work` 而没有把这个服务列进去时，Go 命令前加 `GOWORK=off`，或者在仓库根目录 `go work use` 这个目录。
+When the repository it lives in has a `go.work` that doesn't list this service, prefix Go commands with `GOWORK=off`, or run `go work use` on this directory from the repository root.
 
-## 测试
+## Test
 
 ```bash
 make test
 ```
 
-## 镜像
+## Image
 
 ```bash
 docker build -t {{name}} .
 ```
 
-构建上下文就是这个目录。配置文件在运行时挂到 `/app/config/config.yaml`。
+The build context is this directory. The configuration file is mounted at `/app/config/config.yaml` at run time.
 
-## 结构
+## Layout
 
 ```text
-cmd/server/        入口
-internal/          分层：transport → application → domain，infrastructure 实现 domain 的接口，bootstrap 组装
-pkg/               从 dexter-go 脚手架带来的共享基础包
-config/            配置
+cmd/server/        Entry point
+internal/          Layers: transport → application → domain; infrastructure implements the domain's interfaces; bootstrap wires them together
+pkg/               Shared base packages brought from the dexter-go scaffold
+config/            Configuration
 ```
 
-## 需要更多基础包时
+## When you need more base packages
 
-`pkg/` 现在带的是骨架用到的那几个。数据库与事务、JWT 验签、gRPC、可观测性这些基础包在 dexter-go 脚手架里，用到时在**脚手架的目录**里运行：
+`pkg/` currently carries the few the skeleton uses. Base packages such as database and transactions, JWT verification, gRPC and observability are in the dexter-go scaffold; when you need one, run this **in the scaffold's directory**:
 
 ```bash
-make standalone-package DIR=<这个服务的目录> WITH="infra/database"
+make standalone-package DIR=<this service's directory> WITH="infra/database"
 ```
 
-它把指定的包连同它们依赖的包拷进 `pkg/`，改好 import，并确认服务仍然能编译、测试通过。之后在 `internal/bootstrap/assemble.go` 里构造并传下去，在健康检查那里加探针，在 `App.Shutdown` 里关闭。
+It copies the named packages, together with the packages they depend on, into `pkg/`, fixes the imports, and confirms that the service still builds and its tests pass. Then construct them in `internal/bootstrap/assemble.go` and pass them down, add a probe to the health check, and close them in `App.Shutdown`.

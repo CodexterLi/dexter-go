@@ -1,102 +1,102 @@
 # AGENTS.md
 
-本文件用于指导 AI 编码助手（Claude Code、Codex 等）在 `{{name}}` 服务里工作。`CLAUDE.md` 只有一行 `@AGENTS.md`，导入本文件：规则只写在这里。
+This file guides AI coding assistants (Claude Code, Codex and others) working in the `{{name}}` service. `CLAUDE.md` is a single line, `@AGENTS.md`, that imports this file: the rules are written here only.
 
-这个目录是一个自成一体的 Go 模块（`{{module}}`）。它所在的仓库有自己的规则：**本目录之内以本文件为准，目录之外以仓库的规则为准**。
+This directory is a self-contained Go module (`{{module}}`). The repository it lives in has rules of its own: **inside this directory this file applies; outside it, the repository's rules apply**.
 
-## 这是什么
+## What this is
 
-TODO：用一两句话写这个服务做什么、给谁用，再列出它最核心的几个业务概念。
+TODO: say in a sentence or two what this service does and who it is for, then list its few core business concepts.
 
-骨架来自 dexter-go 脚手架的精简服务：分层、手写组装、配置、日志、统一的响应与错误格式、健康检查。它起步时没有数据库、缓存和登录，用到哪个加哪个，不为「以后可能要」预先建东西。
+The skeleton is the lean service of the dexter-go scaffold: layers, hand wiring, configuration, logging, a unified response and error format, a health check. It starts with no database, cache or sign-in; add each one when you need it, and don't build anything in advance because it "might be needed later".
 
-**语言约定**：代码注释用英文（GoDoc、行内注释、TODO、SQL / YAML / Makefile 注释）；`.md` 文档用中文。
+**Language**: everything in this service is in English: code comments (GoDoc, inline comments, TODOs, SQL / YAML / Makefile comments), configuration, `AGENTS.md`, `README.md` and commit messages. Only documents under a `docs/` directory are written in Chinese.
 
-## 常用命令
+## Common commands
 
-| 命令 | 用途 |
+| Command | Purpose |
 | --- | --- |
-| `make dev` | 热重载启动（需要 `~/go/bin/air`） |
-| `make run` | 直接启动 |
-| `make build` | 编译到 `bin/` |
-| `make test` | 运行测试 |
+| `make dev` | Start with hot reload (needs `~/go/bin/air`) |
+| `make run` | Start directly |
+| `make build` | Build into `bin/` |
+| `make test` | Run the tests |
 
-这个服务是独立模块。所在仓库有 `go.work` 而没有把它列进去时，Go 命令前加 `GOWORK=off`，否则会报「不在工作区里」。
+This service is a module of its own. When the repository it lives in has a `go.work` that doesn't list it, prefix Go commands with `GOWORK=off`, or they fail saying the directory is not in the workspace.
 
-每次改完 Go 代码：`gofmt -l .` 应无输出，`go vet ./...` 和 `go test ./...` 通过。
+After every Go change: `gofmt -l .` prints nothing, and `go vet ./...` and `go test ./...` pass.
 
-## 目录
+## Layout
 
 ```text
-cmd/server/main.go          入口：读配置路径，交给 bootstrap
-config/config.yaml          配置
+cmd/server/main.go          Entry point: reads the config path and hands it to bootstrap
+config/config.yaml          Configuration
 internal/
-├── bootstrap/              assemble.go（手写组装）、server.go（启动与停止）
-├── config/                 配置结构
-├── constants/              稳定的常量：上下文 key、Redis key 前缀、权限名
-├── transport/http/         handler、middleware、router（以及按需的 dto/）
-├── transport/grpc/         按需
-├── application/            业务入口：每个领域一个包
-├── domain/                 实体、仓储接口、领域错误
-└── infrastructure/         实现 domain 的接口：数据库、缓存、外部系统
-pkg/                        从脚手架带来的共享基础包（见下）
+├── bootstrap/              assemble.go (hand wiring), server.go (start and stop)
+├── config/                 Configuration structs
+├── constants/              Stable constants: context keys, Redis key prefixes, permission names
+├── transport/http/         handler, middleware, router (and dto/ when needed)
+├── transport/grpc/         When needed
+├── application/            Business entry points: one package per domain
+├── domain/                 Entities, repository interfaces, domain errors
+└── infrastructure/         Implements the domain's interfaces: database, cache, external systems
+pkg/                        Shared base packages brought from the scaffold (see below)
 ```
 
-空目录里只有 `.gitkeep`。用到时再建文件，用不到的目录可以删。
+Empty directories hold only a `.gitkeep`. Create files when you need them; directories you don't need can be deleted.
 
-## 分层
+## Layers
 
-依赖只能朝一个方向：
+Dependencies point in one direction only:
 
 ```text
-Transport (Handler)      请求解析、响应组装、DTO
+Transport (Handler)      Request parsing, response building, DTOs
     ↓
-Application              业务入口：业务规则、跨领域编排、事务边界
+Application              Business entry points: business rules, cross-domain orchestration, transaction boundaries
     ↓
-Domain                   实体、值对象、仓储接口、领域错误
+Domain                   Entities, value objects, repository interfaces, domain errors
 
-Infrastructure           实现 Domain 的接口，由 Bootstrap 注入 Application
+Infrastructure           Implements Domain's interfaces; Bootstrap injects it into Application
 ```
 
-| 层 | 允许依赖 | 禁止依赖 |
+| Layer | May depend on | Must not depend on |
 | --- | --- | --- |
-| Transport | Application、Domain | Infrastructure |
-| Application | Domain、`pkg/` | Transport、Infrastructure 的具体类型 |
-| Domain | 标准库、`pkg/` | 任何其他层 |
-| Infrastructure | Domain、`pkg/` | 上层代码 |
-| Bootstrap | 全部 | 业务规则 |
+| Transport | Application, Domain | Infrastructure |
+| Application | Domain, `pkg/` | Concrete types of Transport and Infrastructure |
+| Domain | Standard library, `pkg/` | Any other layer |
+| Infrastructure | Domain, `pkg/` | Upper-layer code |
+| Bootstrap | All | Business rules |
 
-- **Transport**：只做参数解析、读认证上下文、调 Application、返回响应。不写业务。
-- **Application**：业务规则在这里。不依赖 HTTP DTO，不读 Gin context，不操作 Cookie。
-- **Domain**：保持纯净，没有 `json`、`binding` 这类传输层标签。状态常量、状态机下沉到这一层。
-- **Infrastructure**：数据库错误在这里翻译成领域哨兵错误（查不到 → `ErrNotFound`），其余用 `fmt.Errorf("...: %w", err)` 包装。
+- **Transport**: only parses parameters, reads the authentication context, calls Application and returns the response. No business logic.
+- **Application**: business rules live here. It doesn't depend on HTTP DTOs, read the Gin context or touch cookies.
+- **Domain**: kept pure, with no transport tags such as `json` or `binding`. Status constants and state machines move down into this layer.
+- **Infrastructure**: database errors are translated into domain sentinel errors here (not found → `ErrNotFound`); everything else is wrapped with `fmt.Errorf("...: %w", err)`.
 
-## 组装
+## Wiring
 
-没有依赖注入框架。`internal/bootstrap/assemble.go` 的 `InitializeApp` 按依赖顺序逐个构造、显式传参，缺了依赖是编译错误。
+No dependency injection framework. `InitializeApp` in `internal/bootstrap/assemble.go` constructs each piece in dependency order and passes arguments explicitly; a missing dependency is a compile error.
 
-- 只有一次调用的构造直接写在 `InitializeApp` 里，不要再包一层函数。
-- 需要读配置、做校验的构造才写成 `Provide*` 函数。配置不可用时让启动报错，不要留到第一次请求。
-- 打开的东西（数据库、消费者）在 `App.Shutdown` 里按相反的顺序关闭。
-- 每加一个后端依赖，在 `InitializeApp` 的健康检查那里加一个探针。
-- `bootstrap/assemble_test.go` 像 `cmd/server` 一样调用 `InitializeApp`，不监听端口，把请求直接打进真实的路由。新增组件后加一个会经过它的请求。
+- A construction used only once is written directly in `InitializeApp`; don't wrap it in another function.
+- Only constructions that read and validate configuration become `Provide*` functions. When the configuration is unusable, fail at startup, not at the first request.
+- Whatever is opened (database, consumers) is closed in reverse order in `App.Shutdown`.
+- For every backend dependency you add, add a probe where `InitializeApp` builds the health check.
+- `bootstrap/assemble_test.go` calls `InitializeApp` the way `cmd/server` does, without listening on a port, and sends requests straight into the real router. After adding a component, add a request that goes through it.
 
-## Application 的两种形态
+## The two forms of Application
 
-业务入口在 `internal/application/<领域>/`，不另设 service 目录。
+Business entry points are in `internal/application/<domain>/`; there is no separate service directory.
 
-| 场景 | 形态 |
+| Case | Form |
 | --- | --- |
-| 单领域读写、缓存叠加 | **Service**：导出接口 `Service` + 未导出结构体 `service` + `NewService` 返回接口，文件 `service.go` |
-| 两个以上领域协作、需要事务、聚合多数据源 | **UseCase**：导出 `{业务}UseCase` 结构体，文件 `usecase.go`，事务用 `txManager.WithTx(ctx, fn)` |
+| Reads and writes within one domain, with a cache on top | **Service**: exported interface `Service` + unexported struct `service` + `NewService` returning the interface, in `service.go` |
+| Two or more domains working together, a transaction, aggregating several data sources | **UseCase**: exported `{Business}UseCase` struct, in `usecase.go`; transactions use `txManager.WithTx(ctx, fn)` |
 
-- Service 里不注入别的 application Service；需要跨领域时升级为 UseCase。
-- UseCase 依赖别的 application 包时，在自己包里定义只含所需方法的窄接口，由 bootstrap 注入实现。
-- 不要在 handler、bootstrap 或 repository 里组合业务步骤。
+- A Service doesn't get other application Services injected; when it needs to cross domains, promote it to a UseCase.
+- When a UseCase depends on another application package, it defines in its own package a narrow interface with only the methods it needs, and bootstrap injects the implementation.
+- Don't combine business steps in handlers, bootstrap or repositories.
 
 ## HTTP
 
-**响应**统一用 `{{module}}/pkg/http/response`，成功响应直接返回数据对象，不包在 `data` 里：
+**Responses** all go through `{{module}}/pkg/http/response`; a success returns the data object itself, not wrapped in `data`:
 
 ```go
 response.OK(c, resp)
@@ -106,60 +106,60 @@ response.BadRequest(c, "deposit_id is required")
 _ = c.Error(err) // business and infrastructure errors go to the ErrorHandler middleware
 ```
 
-不用 `gin.H` 拼响应，不用 `c.JSON()` 直接返回，不自定义错误格式。
+Don't build responses with `gin.H`, don't return with `c.JSON()` directly, don't define your own error format.
 
-**错误**按 Google 的 API 错误模型：`code` 是 HTTP 状态码，`status` 是规范状态名，`details` 里的 `reason` 是稳定的原因名、客户端翻译表的 key。应用错误用 `apperrors.New(reason, status, message)` 定义；不是应用错误的一律答成 500，底层原因只进日志。`reason` 用 UPPER_SNAKE_CASE，一经发布不改名。响应里的文案一律英文。
+**Errors** follow Google's API error model: `code` is the HTTP status code, `status` is the canonical status name, and the `reason` in `details` is the stable cause name, the key of the client's translation table. Application errors are defined with `apperrors.New(reason, status, message)`; anything that isn't an application error is answered with 500, and the underlying cause goes only to the log. `reason` is UPPER_SNAKE_CASE and never renamed once released. All text in responses is in English.
 
-`details` 里的 `domain` 来自 `pkg/core/errors` 的 `Domain` 常量，现在是脚手架的值 `dexter`。它标识是哪个系统出的错：这个服务属于别的系统时改成那个系统的名字，并同步 `pkg/http/response` 测试里的期望值。
+The `domain` in `details` comes from the `Domain` constant in `pkg/core/errors`, currently the scaffold's value `dexter`. It identifies which system the error came from: when this service belongs to another system, change it to that system's name, and update the expected value in the `pkg/http/response` tests.
 
-新增领域哨兵错误（如 `order.ErrNotFound`）时，在 `middleware/error_handler.go` 的 `toAppError` 里登记，否则客户端收到的是 500。handler 不要把任意错误一律答成 404，那会把数据库故障伪装成「不存在」。
+When adding a domain sentinel error (such as `order.ErrNotFound`), register it in `toAppError` in `middleware/error_handler.go`, or clients get a 500. Handlers must not answer every error with 404: that disguises a database failure as "not found".
 
-**中间件链**在 `router.Setup` 里用 `r.Use` 全局注册（RequestID → Recovery → Logger → ErrorHandler），不要改成逐路由追加：不匹配任何路由的请求也要经过它。
+**The middleware chain** is registered globally with `r.Use` in `router.Setup` (RequestID → Recovery → Logger → ErrorHandler); don't switch to appending it per route: requests that match no route must go through it too.
 
-**校验失败**一律答 400：`response.BadRequest(c, validator.FormatValidationError(err))`，消息里用客户端发来的字段名。
+**Validation failures** are always answered with 400: `response.BadRequest(c, validator.FormatValidationError(err))`, with the message using the field names the client sent.
 
-**`GET /health`** 的形状是约定：`{"status": "ok" | "degraded", "checks": {"db": bool, ...}}`，全部探针通过为 200，任一失败为 503。加依赖时加探针，不要改结构。
+**The shape of `GET /health`** is an agreement: `{"status": "ok" | "degraded", "checks": {"db": bool, ...}}`, 200 when every probe passes, 503 when any fails. When you add a dependency, add a probe; don't change the shape.
 
-**接口形态**：资源导向的 URL（`/api/v1/resources/:id`）；过滤、排序、分页用查询参数（`page` 从 1 开始、`page_size`）；列表没有数据时返回 `[]`，不是 `null`；响应里没有值的字段不出现，指针字段带 `omitempty`。
+**API shape**: resource-oriented URLs (`/api/v1/resources/:id`); filtering, sorting and pagination use query parameters (`page` starting at 1, `page_size`); an empty list returns `[]`, not `null`; fields without a value are left out of responses, and pointer fields carry `omitempty`.
 
-## 配置与日志
+## Configuration and logging
 
-- 配置走 `pkg/core/config`。结构里的任意字段都可以用环境变量设置，YAML 里写没写都一样：key 路径大写、`.` 换成 `_`（`database.password` → `DATABASE_PASSWORD`）。密码和密钥只通过环境变量或挂载文件注入，不写进提交的配置。
-- 不在代码里硬编码地址、密钥、账号和可调参数。
-- 日志用 `pkg/core/logger`，手里有 `ctx` 时用 `logger.Ctx(ctx)`。字段用稳定的 key（`request_id`、`user_id`、`status`、`latency_ms`）。
-- 日志不得包含密码、令牌、私钥、完整的 API key；请求日志不读取请求体。
+- Configuration goes through `pkg/core/config`. Any field of the struct can be set by an environment variable, whether or not the YAML has it: the key path in upper case, with `.` replaced by `_` (`database.password` → `DATABASE_PASSWORD`). Passwords and secrets are injected only through environment variables or mounted files, never written into committed configuration.
+- Don't hard-code addresses, secrets, accounts or tunable parameters in code.
+- Log with `pkg/core/logger`; when you have a `ctx`, use `logger.Ctx(ctx)`. Fields use stable keys (`request_id`, `user_id`, `status`, `latency_ms`).
+- Logs must not contain passwords, tokens, private keys or full API keys; request logs don't read the request body.
 
 ## pkg/
 
-`pkg/` 是从 dexter-go 脚手架拷来的共享基础包，现在带的有：
+`pkg/` holds the shared base packages copied from the dexter-go scaffold. It currently carries:
 
 {{packages}}
 
-- 这里只放与业务无关的机制，不写这个服务的业务。判断标准：换一个业务方，这段代码要不要变？要变就属于 `internal/`。
-- 需要更多基础包（数据库与事务、JWT 验签、gRPC、可观测性）时从脚手架再带过来，命令见 `README.md`，不要手抄。
-- 它是拷贝，脚手架那边的修复不会自动过来。
+- Only business-agnostic mechanisms go here, never this service's business. The test: would this code change for a different business? If it would, it belongs in `internal/`.
+- When you need more base packages (database and transactions, JWT verification, gRPC, observability), bring them over from the scaffold with the command in `README.md`; don't copy them by hand.
+- It is a copy: fixes made in the scaffold don't come over automatically.
 
-## 代码风格
+## Code style
 
-| 项目 | 参考值 | 超出时先想 |
+| Item | Guideline | When over it, first consider |
 | --- | --- | --- |
-| 函数 | 50 行 | 能否拆出私有 helper |
-| 文件 | 500 行 | 能否按职责拆分 |
-| 行宽 | 120 字符 | 换行 |
-| 参数 | 5 个 | 用结构体 |
-| 嵌套 | 4 层 | 早返回 |
+| Function | 50 lines | Whether a private helper can be split out |
+| File | 500 lines | Whether it can be split by responsibility |
+| Line width | 120 characters | Wrapping |
+| Parameters | 5 | A struct |
+| Nesting | 4 levels | Returning early |
 
-这些是提醒，不是硬限制：看的是嵌套和分支，不是行数。测试、线性的组装函数、路由注册这类声明性的代码不受约束。
+These are reminders, not hard limits: what matters is nesting and branching, not line count. Tests, linear wiring functions, route registration and other declarative code are exempt.
 
-- 包名小写、与目录名一致。单方法接口用 `-er`，接收者用 1–2 个字母，错误变量 `ErrXxx`。
-- 错误检查紧跟调用，用 `%w` 包装；匹配用 `errors.Is` 和 `errors.AsType[T]`，不用 `==` 和类型断言。优先早返回。不无注释地忽略 error。
-- import 分三组：标准库 / 第三方 / 本模块。
-- 不用 `init()`（注册驱动除外）、不用 `panic`（不可恢复的初始化错误除外）、不用全局可变变量、不用裸 `return`。
-- 注释精简：导出的符号写 GoDoc（以符号名开头的完整句子），非显而易见的业务规则写原因；不解释显而易见的代码。
+- Package names are lower case and match the directory name. Single-method interfaces use `-er`, receivers use 1–2 letters, error variables are `ErrXxx`.
+- Check errors right after the call and wrap with `%w`; match with `errors.Is` and `errors.AsType[T]`, not `==` or type assertions. Prefer early returns. Never ignore an error without a comment.
+- Imports in three groups: standard library / third party / this module.
+- No `init()` (except registering drivers), no `panic` (except unrecoverable initialization errors), no mutable globals, no naked `return`.
+- Keep comments brief: exported symbols get GoDoc (a full sentence starting with the symbol's name), non-obvious business rules get the reason; don't explain obvious code.
 
-## 测试
+## Tests
 
-- 命名 `Test + 函数名 / 类型_方法名 + 场景`，优先表驱动，结构按 Arrange / Act / Assert。
-- 不依赖执行顺序，不共享可变状态，不用 `time.Sleep` 等异步（用 `testing/synctest`）。
-- 不做真实的外部调用，用 fake。唯一的例外是数据访问层：repository 对着真实的 PostgreSQL 测，不 mock 驱动，因为要验证的正是 SQL 本身。
-- 覆盖率目标：Domain 90%+，Application 80%+，Handler 70%+。
+- Names are `Test + function name / Type_Method + scenario`; prefer table-driven tests, structured as Arrange / Act / Assert.
+- Don't depend on execution order, don't share mutable state, don't wait for async work with `time.Sleep` (use `testing/synctest`).
+- No real external calls; use fakes. The one exception is the data access layer: repositories are tested against a real PostgreSQL, without mocking the driver, because the SQL itself is what needs verifying.
+- Coverage targets: Domain 90%+, Application 80%+, Handler 70%+.

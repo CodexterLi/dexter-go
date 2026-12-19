@@ -1,43 +1,43 @@
 # migrations/seed/
 
-本目录预留给 Dexter 运行所必需、且适合用 SQL 表达的系统种子数据。
+This directory is reserved for system seed data that Dexter needs in order to run and that is suited to being written as SQL.
 
-当前 schema 不依赖任何内置角色、默认用户或平台配置，因此本目录暂时没有 SQL 文件。
+The current schema doesn't rely on any built-in roles, default users or platform configuration, so there are no SQL files here yet.
 
-## 执行方式
+## How it runs
 
-`make init-sql` 当前只执行 `migrations/` 顶层的 `*.sql`，不会自动执行本目录。
-需要种子数据时，应在完成 schema 初始化后显式执行：
+`make init-sql` currently runs only the `*.sql` at the top level of `migrations/` and does not run this directory automatically.
+When seed data is needed, run it explicitly after the schema has been initialized:
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migrations/seed/001_description.sql
 ```
 
-如果未来要把 seed 纳入标准初始化流程，需要同时修改：
+If seed data is ever made part of the standard initialization flow, these must change together:
 
 - `scripts/init_sql.py`
-- 根目录 `Makefile` 的命令说明
-- `README.md` 和 `migrations/README.md`
+- the command descriptions in the root `Makefile`
+- `README.md` and `migrations/README.md`
 
-## 收录标准
+## What belongs here
 
-只有同时满足以下条件的数据才放在这里：
+Only data that meets all of the following goes here:
 
-- 所有环境都需要，缺失时应用无法正常工作。
-- 内容不依赖部署环境、真实用户或外部服务账号。
-- 可以安全、幂等地重复执行。
-- 不包含密码、API Secret、私钥、token 或其它敏感值。
+- Every environment needs it, and the application can't work properly without it.
+- Its content doesn't depend on the deployment environment, real users or external service accounts.
+- It can be rerun safely and idempotently.
+- It contains no passwords, API secrets, private keys, tokens or other sensitive values.
 
-适合的例子是固定权限、稳定枚举映射或系统级默认配置。不适合放入本目录的内容包括：
+Good examples are fixed permissions, stable enum mappings or system-level default configuration. What doesn't belong here:
 
-- 示例用户、测试钱包和演示 API Key。
-- 开发环境专用数据。
-- 需要随机 ID、密码哈希或外部 API 调用才能创建的数据。
-- 线上数据修复或一次性回填；这类脚本应放在 `migrations/upgrades/`。
+- Sample users, test wallets and demo API keys.
+- Data only for development environments.
+- Data that can only be created with random IDs, password hashes or external API calls.
+- Production data repairs or one-off backfills; those scripts go in `migrations/upgrades/`.
 
-## 文件约定
+## File conventions
 
-- 文件名使用 `NNN_description.sql`。
-- 脚本应使用 `ON CONFLICT DO NOTHING`、`ON CONFLICT ... DO UPDATE` 或等价方式保证幂等。
-- 固定 ID 只有在应用协议明确依赖时才使用，并在 SQL 头部说明原因。
-- SQL 注释使用英文，说明依赖的 schema 文件和缺失该数据的影响。
+- File names use `NNN_description.sql`.
+- Scripts stay idempotent with `ON CONFLICT DO NOTHING`, `ON CONFLICT ... DO UPDATE` or an equivalent.
+- Use fixed IDs only when the application protocol explicitly depends on them, and explain why in the SQL header.
+- SQL comments are in English, and state which schema files the data depends on and what happens when it is missing.
