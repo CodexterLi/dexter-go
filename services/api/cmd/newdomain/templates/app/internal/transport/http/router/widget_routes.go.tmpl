@@ -1,0 +1,18 @@
+package router
+
+import (
+	"github.com/gin-gonic/gin"
+)
+
+// setupWidgetRoutes sets up the widget routes. All of them need a signed-in user.
+func setupWidgetRoutes(rg *gin.RouterGroup, deps *Dependencies) {
+	widgets := rg.Group("/widgets")
+	widgets.Use(deps.AuthMiddleware)
+	{
+		widgets.POST("", deps.Handlers.Widget.Create)       // Create
+		widgets.GET("", deps.Handlers.Widget.List)          // List (paginated)
+		widgets.GET("/:id", deps.Handlers.Widget.Get)       // Get
+		widgets.PUT("/:id", deps.Handlers.Widget.Update)    // Update
+		widgets.DELETE("/:id", deps.Handlers.Widget.Delete) // Delete
+	}
+}

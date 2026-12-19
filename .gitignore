@@ -1,0 +1,55 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Dependency directories
+vendor/
+
+# Go workspace (keep go.work and go.work.sum: monorepo layout is fixed and Docker builds need them)
+# go.work
+# go.work.sum
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Config files with sensitive data
+config/config.local.yaml
+*.env
+.env.local
+
+# Keys (the development JWT signing key is created at services/api/config/jwt.dev.pem)
+*.pem
+*.key
+
+# Logs
+*.log
+logs/
+
+# Build output
+bin/
+dist/
+build/
+
+# Temporary files
+tmp/
+temp/
+
+# Python bytecode (scripts/init_sql.py)
+__pycache__/

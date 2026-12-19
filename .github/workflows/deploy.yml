@@ -1,0 +1,264 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - testnet
+  workflow_dispatch:
+    inputs:
+      services:
+        description: "Services to deploy (comma-separated: api,worker; leave empty to deploy all)"
+        required: false
+        default: ""
+      skip_deploy:
+        description: "Build and push only, skip deployment"
+        type: boolean
+        default: false
+
+# Repository settings this workflow needs:
+#   variables: ECR_REGISTRY (<account>.dkr.ecr.<region>.amazonaws.com), AWS_REGION (optional)
+#   secrets:   AWS_KEY, AWS_SECRET, SSH_PRIVATE_KEY, SSH_HOST
+env:
+  ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+  ECR_PREFIX: dexter
+  PLATFORM: linux/arm64
+  # Services live under /srv/<project> on the server, not in a login user's home.
+  DEPLOY_DIR: /srv/dexter-go
+
+jobs:
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Detect changes and decide which services need building
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.changes.outputs.services }}                 # services that need building
+      config_services: ${{ steps.changes.outputs.config_services }}   # config-only changes, restart is enough
+      has_changes: ${{ steps.changes.outputs.has_changes }}           # whether any service needs building
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect changed services
+        id: changes
+        run: |
+          ALL_SERVICES=("api" "worker")
+
+          # workflow_dispatch: manually specified services, or all
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            INPUT_SERVICES="${{ inputs.services }}"
+            if [ -z "$INPUT_SERVICES" ]; then
+              SERVICES=("${ALL_SERVICES[@]}")
+            else
+              SERVICES=()
+              for svc in "${ALL_SERVICES[@]}"; do
+                if echo "$INPUT_SERVICES" | grep -qiE "(^|,)[[:space:]]*$svc[[:space:]]*(,|$)"; then
+                  SERVICES+=("$svc")
+                fi
+              done
+            fi
+            JSON=$(printf '%s\n' "${SERVICES[@]}" | jq -R . | jq -sc .)
+            echo "services=$JSON" >> $GITHUB_OUTPUT
+            echo 'config_services=[]' >> $GITHUB_OUTPUT
+            echo 'has_changes=true' >> $GITHUB_OUTPUT
+            echo "Manually triggered, building services: $JSON"
+            exit 0
+          fi
+
+          # push: detect changed files
+          CHANGED=$(git diff --name-only HEAD~1 HEAD)
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          SERVICES=()        # code changed → build
+          CONFIG_SERVICES=() # only deploy/<svc>/config.yaml changed → restart
+
+          # Shared code changed → build all services
+          if echo "$CHANGED" | grep -qE '^(pkg/|go\.mod|go\.sum)'; then
+            echo "Shared code changed, building all services"
+            SERVICES=("${ALL_SERVICES[@]}")
+          else
+            for svc in "${ALL_SERVICES[@]}"; do
+              if echo "$CHANGED" | grep -q "^services/$svc/"; then
+                SERVICES+=("$svc")
+              fi
+            done
+          fi
+
+          # Config changes (only services not being built need a separate restart; built services get the latest config via up -d)
+          for svc in "${ALL_SERVICES[@]}"; do
+            if echo "$CHANGED" | grep -q "^deploy/$svc/config.yaml" \
+               && ! printf '%s\n' "${SERVICES[@]}" | grep -qx "$svc"; then
+              CONFIG_SERVICES+=("$svc")
+            fi
+          done
+
+          CONFIG_JSON=$(printf '%s\n' "${CONFIG_SERVICES[@]}" | jq -R 'select(length>0)' | jq -sc .)
+          echo "config_services=$CONFIG_JSON" >> $GITHUB_OUTPUT
+          echo "Services needing restart for config-only changes: $CONFIG_JSON"
+
+          if [ ${#SERVICES[@]} -eq 0 ]; then
+            echo 'services=[]' >> $GITHUB_OUTPUT
+            echo 'has_changes=false' >> $GITHUB_OUTPUT
+            echo "No service code changes, skipping build (deploy config will still be synced)"
+          else
+            JSON=$(printf '%s\n' "${SERVICES[@]}" | jq -R . | jq -sc .)
+            echo "services=$JSON" >> $GITHUB_OUTPUT
+            echo 'has_changes=true' >> $GITHUB_OUTPUT
+            echo "Services to build: $JSON"
+          fi
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Build service images in parallel (changed services only)
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  build:
+    runs-on: ubuntu-latest
+    needs: detect
+    if: needs.detect.outputs.has_changes == 'true'
+    strategy:
+      matrix:
+        service: ${{ fromJson(needs.detect.outputs.services) }}
+
+    steps:
+      - name: Check repository settings
+        run: |
+          if [ -z "$ECR_REGISTRY" ]; then
+            echo "::error::Repository variable ECR_REGISTRY is not set (Settings → Secrets and variables → Actions → Variables)"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_KEY }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push ${{ matrix.service }} (ARM64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./services/${{ matrix.service }}/Dockerfile
+          platforms: ${{ env.PLATFORM }}
+          push: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_PREFIX }}/${{ matrix.service }}:${{ github.sha }}
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_PREFIX }}/${{ matrix.service }}:latest
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  # Deploy to the server
+  # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  deploy:
+    runs-on: ubuntu-latest
+    needs: [detect, build]
+    if: >-
+      always()
+      && (needs.build.result == 'success' || needs.detect.outputs.has_changes == 'false')
+      && !inputs.skip_deploy
+
+    steps:
+      - name: Check repository settings
+        run: |
+          if [ -z "$ECR_REGISTRY" ]; then
+            echo "::error::Repository variable ECR_REGISTRY is not set (Settings → Secrets and variables → Actions → Variables)"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_KEY }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy to server
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          ECR_REGISTRY: ${{ env.ECR_REGISTRY }}
+          IMAGE_TAG: ${{ github.sha }}
+          CHANGED_SERVICES: ${{ needs.detect.outputs.services }}
+          CONFIG_SERVICES: ${{ needs.detect.outputs.config_services }}
+        run: |
+          # 1. Configure SSH
+          mkdir -p ~/.ssh
+          echo "$SSH_PRIVATE_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          ssh-keyscan -H $SSH_HOST >> ~/.ssh/known_hosts
+          SSH="ec2-user@$SSH_HOST"
+
+          # 2. Sync the deploy directory to the server (includes each service's config.yaml; the private repo serves directly as the production config source)
+          #    --delete keeps it consistent with git; .env is generated per service below, so exclude it to avoid deletion.
+          #    /srv needs root to create the project directory once; afterwards it belongs to the login user.
+          ssh $SSH "mkdir -p $DEPLOY_DIR 2>/dev/null || sudo -n install -d -o \$(id -un) -g \$(id -gn) $DEPLOY_DIR"
+          rsync -avz --delete \
+            --exclude '.env' \
+            --exclude '.env.example' \
+            --exclude 'README.md' \
+            --exclude 'Makefile' \
+            deploy/ $SSH:$DEPLOY_DIR/
+
+          # 3. Log in to ECR on the remote host
+          ECR_TOKEN=$(aws ecr get-login-password --region $AWS_REGION)
+          ssh $SSH "echo '$ECR_TOKEN' | docker login --username AWS --password-stdin $ECR_REGISTRY"
+
+          # 4. Deploy the Traefik gateway
+          ssh $SSH "cd $DEPLOY_DIR/traefik && docker compose up -d"
+
+          # 5. Parse the changed service list and deploy as needed
+          SERVICES=$(echo "$CHANGED_SERVICES" | jq -r '.[]' 2>/dev/null | tr '\n' ' ')
+
+          if [ -z "$SERVICES" ]; then
+            echo "No changed services; syncing config and gateway only"
+          else
+            echo "Deploying changed services: $SERVICES"
+
+            # 6. Deploy application services
+            for svc in $SERVICES; do
+              echo "→ Deploying $svc..."
+              ssh $SSH "
+                printf 'ECR_REGISTRY=%s\nIMAGE_TAG=%s\n' '$ECR_REGISTRY' '$IMAGE_TAG' > $DEPLOY_DIR/$svc/.env &&
+                cd $DEPLOY_DIR/$svc &&
+                docker compose pull &&
+                docker compose up -d
+              "
+            done
+          fi
+
+          # 7. Config-only services: restart to reload the mounted config.yaml (no new image pull, keeps the current tag)
+          CFG_SVCS=$(echo "$CONFIG_SERVICES" | jq -r '.[]?' 2>/dev/null | tr '\n' ' ')
+          for svc in $CFG_SVCS; do
+            echo "→ Restarting $svc to load the new config..."
+            ssh $SSH "
+              cd $DEPLOY_DIR/$svc &&
+              [ -f .env ] || printf 'ECR_REGISTRY=%s\nIMAGE_TAG=latest\n' '$ECR_REGISTRY' > .env &&
+              docker compose restart
+            "
+          done
+
+          # 8. Prune old images
+          ssh $SSH "docker image prune -f"
+
+          # 9. Verify deployment status
+          echo "✅ Deployment complete"
+          ssh $SSH "docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'"

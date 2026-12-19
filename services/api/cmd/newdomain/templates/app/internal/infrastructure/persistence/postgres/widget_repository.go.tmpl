@@ -1,0 +1,131 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+	"uuid"
+
+	"dexter/pkg/infra/database"
+	"dexter/services/api/internal/domain/widget"
+	db "dexter/services/api/internal/infrastructure/persistence/sqlc/db"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type widgetRepository struct {
+	db *pgxpool.Pool
+}
+
+// NewWidgetRepository creates a widget repository instance.
+func NewWidgetRepository(db *pgxpool.Pool) widget.Repository {
+	return &widgetRepository{db: db}
+}
+
+// q returns the query executor, preferring the transaction from the context if present.
+func (r *widgetRepository) q(ctx context.Context) *db.Queries {
+	return db.New(database.GetQuerier(ctx, r.db))
+}
+
+// Create stores a widget.
+func (r *widgetRepository) Create(ctx context.Context, item *widget.Widget) error {
+	item.ID = uuid.NewV7()
+
+	now := time.Now()
+	row, err := r.q(ctx).CreateWidget(ctx, db.CreateWidgetParams{
+		ID:        item.ID,
+		UserID:    item.UserID,
+		{{params_fields}}
+		CreatedAt: toPgTimestamptz(now),
+		UpdatedAt: toPgTimestamptz(now),
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create widget: %w", err)
+	}
+	item.CreatedAt = row.CreatedAt.Time
+	item.UpdatedAt = row.UpdatedAt.Time
+	return nil
+}
+
+// GetByID returns a widget of the given user.
+func (r *widgetRepository) GetByID(ctx context.Context, id, userID uuid.UUID) (*widget.Widget, error) {
+	row, err := r.q(ctx).GetWidget(ctx, db.GetWidgetParams{ID: id, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, widget.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get widget: %w", err)
+	}
+	return toDomainWidget(row), nil
+}
+
+// ListByUserID returns one page of a user's widgets, newest first.
+func (r *widgetRepository) ListByUserID(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*widget.Widget, error) {
+	rows, err := r.q(ctx).ListWidgetsByUserID(ctx, db.ListWidgetsByUserIDParams{
+		UserID: userID,
+		Limit:  int32(limit),
+		Offset: int32(offset),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list widgets: %w", err)
+	}
+
+	items := make([]*widget.Widget, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, toDomainWidget({{list_row}}))
+	}
+	return items, nil
+}
+
+// CountByUserID returns how many widgets a user has.
+func (r *widgetRepository) CountByUserID(ctx context.Context, userID uuid.UUID) (int64, error) {
+	count, err := r.q(ctx).CountWidgetsByUserID(ctx, userID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to count widgets: %w", err)
+	}
+	return count, nil
+}
+
+// Update stores the fields of a widget that can change.
+func (r *widgetRepository) Update(ctx context.Context, item *widget.Widget) error {
+	updatedAt, err := r.q(ctx).UpdateWidget(ctx, db.UpdateWidgetParams{
+		{{params_fields}}
+		UpdatedAt: toPgTimestamptz(time.Now()),
+		ID:        item.ID,
+		UserID:    item.UserID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return widget.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("failed to update widget: %w", err)
+	}
+	item.UpdatedAt = updatedAt.Time
+	return nil
+}
+
+// Delete removes a widget of the given user.
+func (r *widgetRepository) Delete(ctx context.Context, id, userID uuid.UUID) error {
+	rowsAffected, err := r.q(ctx).DeleteWidget(ctx, db.DeleteWidgetParams{ID: id, UserID: userID})
+	if err != nil {
+		return fmt.Errorf("failed to delete widget: %w", err)
+	}
+	if rowsAffected == 0 {
+		return widget.ErrNotFound
+	}
+	return nil
+}
+
+func toDomainWidget(row db.{{row_type}}) *widget.Widget {
+	return &widget.Widget{
+		ID:        row.ID,
+		UserID:    row.UserID,
+		{{domain_fields}}
+		CreatedAt: row.CreatedAt.Time,
+		UpdatedAt: row.UpdatedAt.Time,
+	}
+}

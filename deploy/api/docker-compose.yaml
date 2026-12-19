@@ -1,0 +1,30 @@
+# Single-host deployment - API
+# Deployed independently, can be updated on its own
+
+name: dexter-api
+
+services:
+  api:
+    image: ${ECR_REGISTRY}/dexter/api:${IMAGE_TAG:-latest}
+    container_name: dexter-api
+    restart: unless-stopped
+    expose:
+      - "8080"   # HTTP (reverse-proxied by traefik)
+      - "50051"  # gRPC (called by worker over the internal network)
+    volumes:
+      - ./config.yaml:/app/config/config.yaml:ro
+    environment:
+      - TZ=Asia/Singapore
+    networks:
+      - dexter-network
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+networks:
+  dexter-network:
+    name: dexter-network
+    external: true  # use the existing network (created by traefik)

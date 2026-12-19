@@ -1,0 +1,176 @@
+/api/v1/widgets:
+  post:
+    tags: [widgets]
+    summary: 创建 widget
+    description: 为当前用户创建一个 widget。
+    operationId: createWidget
+    security:
+      - cookieAuth: []
+      - bearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/CreateWidgetRequest"
+    responses:
+      "201":
+        description: 已创建
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WidgetResponse"
+      "400":
+        $ref: "#/components/responses/BadRequest"
+      "401":
+        $ref: "#/components/responses/Unauthorized"
+      "403":
+        $ref: "#/components/responses/Forbidden"
+      "500":
+        $ref: "#/components/responses/InternalError"
+  get:
+    tags: [widgets]
+    summary: 分页列出当前用户的 widget
+    description: 按创建时间从新到旧。没有数据时 `list` 是空数组。
+    operationId: listWidgets
+    security:
+      - cookieAuth: []
+      - bearerAuth: []
+    parameters:
+      - name: page
+        in: query
+        description: 页码，从 1 开始
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: page_size
+        in: query
+        description: 每页条数，最多 100
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+    responses:
+      "200":
+        description: 一页 widget
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PageResponse"
+                - type: object
+                  properties:
+                    list:
+                      type: array
+                      items:
+                        $ref: "#/components/schemas/WidgetResponse"
+      "400":
+        $ref: "#/components/responses/BadRequest"
+      "401":
+        $ref: "#/components/responses/Unauthorized"
+      "500":
+        $ref: "#/components/responses/InternalError"
+
+/api/v1/widgets/{id}:
+  get:
+    tags: [widgets]
+    summary: 获取一个 widget
+    description: 只能读取自己的 widget。
+    operationId: getWidget
+    security:
+      - cookieAuth: []
+      - bearerAuth: []
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: widget 的 ID
+        schema:
+          type: string
+          format: uuid
+    responses:
+      "200":
+        description: widget
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WidgetResponse"
+      "400":
+        $ref: "#/components/responses/BadRequest"
+      "401":
+        $ref: "#/components/responses/Unauthorized"
+      "404":
+        $ref: "#/components/responses/NotFound"
+      "500":
+        $ref: "#/components/responses/InternalError"
+  put:
+    tags: [widgets]
+    summary: 修改一个 widget
+    description: 只能修改自己的 widget。
+    operationId: updateWidget
+    security:
+      - cookieAuth: []
+      - bearerAuth: []
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: widget 的 ID
+        schema:
+          type: string
+          format: uuid
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/UpdateWidgetRequest"
+    responses:
+      "200":
+        description: 修改后的 widget
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WidgetResponse"
+      "400":
+        $ref: "#/components/responses/BadRequest"
+      "401":
+        $ref: "#/components/responses/Unauthorized"
+      "403":
+        $ref: "#/components/responses/Forbidden"
+      "404":
+        $ref: "#/components/responses/NotFound"
+      "500":
+        $ref: "#/components/responses/InternalError"
+  delete:
+    tags: [widgets]
+    summary: 删除一个 widget
+    description: 只能删除自己的 widget。
+    operationId: deleteWidget
+    security:
+      - cookieAuth: []
+      - bearerAuth: []
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: widget 的 ID
+        schema:
+          type: string
+          format: uuid
+    responses:
+      "204":
+        description: 已删除
+      "400":
+        $ref: "#/components/responses/BadRequest"
+      "401":
+        $ref: "#/components/responses/Unauthorized"
+      "403":
+        $ref: "#/components/responses/Forbidden"
+      "404":
+        $ref: "#/components/responses/NotFound"
+      "500":
+        $ref: "#/components/responses/InternalError"
+

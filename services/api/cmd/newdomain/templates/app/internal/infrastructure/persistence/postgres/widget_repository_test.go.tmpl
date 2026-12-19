@@ -1,0 +1,193 @@
+package postgres
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+	"uuid"
+
+	"dexter/services/api/internal/domain/widget"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// sampleWidget returns a widget of the given user with made-up values,
+// different for every n. A CHECK or UNIQUE constraint of the table may refuse
+// them: this is the place to give it values it accepts.
+func sampleWidget(userID uuid.UUID, n int) *widget.Widget {
+	return &widget.Widget{
+		UserID: userID,
+		{{sample_fields}}
+	}
+}
+
+// sameWidgetFields reports whether two widgets agree on what a client sets.
+func sameWidgetFields(a, b *widget.Widget) bool {
+	return {{same_fields}}
+}
+
+// newWidget stores the n-th sample widget of the given user.
+func newWidget(t *testing.T, pool *pgxpool.Pool, userID uuid.UUID, n int) *widget.Widget {
+	t.Helper()
+
+	item := sampleWidget(userID, n)
+	if err := NewWidgetRepository(pool).Create(t.Context(), item); err != nil {
+		t.Fatalf("create widget: %v", err)
+	}
+	return item
+}
+
+func TestWidgetRepository_Create_RoundTrips(t *testing.T) {
+	pool := newDatabase(t)
+	repo := NewWidgetRepository(pool)
+	owner := newUser(t, pool)
+
+	created := newWidget(t, pool, owner.ID, 1)
+	if created.ID == uuid.Nil() || created.CreatedAt.IsZero() || created.UpdatedAt.IsZero() {
+		t.Fatalf("Create() left the entity incomplete: %+v", created)
+	}
+
+	got, err := repo.GetByID(t.Context(), created.ID, owner.ID)
+	if err != nil {
+		t.Fatalf("GetByID() error = %v", err)
+	}
+	if got.ID != created.ID || got.UserID != owner.ID || !sameWidgetFields(got, created) {
+		t.Errorf("GetByID() = %+v, want what was created: %+v", got, created)
+	}
+	if !got.CreatedAt.Equal(created.CreatedAt) || !got.UpdatedAt.Equal(created.UpdatedAt) {
+		t.Errorf("timestamps = %v / %v, want those Create reported: %v / %v",
+			got.CreatedAt, got.UpdatedAt, created.CreatedAt, created.UpdatedAt)
+	}
+}
+
+// +if:nullable
+// A column that allows NULL comes back without a value when none was stored.
+func TestWidgetRepository_Create_StoresNulls(t *testing.T) {
+	pool := newDatabase(t)
+	repo := NewWidgetRepository(pool)
+	owner := newUser(t, pool)
+
+	item := sampleWidget(owner.ID, 1)
+	{{clear_nullable}}
+	if err := repo.Create(t.Context(), item); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	got, err := repo.GetByID(t.Context(), item.ID, owner.ID)
+	if err != nil {
+		t.Fatalf("GetByID() error = %v", err)
+	}
+	if {{any_nullable_valid}} {
+		t.Errorf("GetByID() = %+v, want no value where none was stored", got)
+	}
+}
+
+// +end:nullable
+func TestWidgetRepository_ListByUserID_Pages(t *testing.T) {
+	pool := newDatabase(t)
+	repo := NewWidgetRepository(pool)
+	owner, other := newUser(t, pool), newUser(t, pool)
+
+	// A user without widgets gets an empty list, not nil: handlers send it as [].
+	empty, err := repo.ListByUserID(t.Context(), owner.ID, 10, 0)
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("ListByUserID() without widgets = %v, %v, want an empty list", empty, err)
+	}
+
+	first := newWidget(t, pool, owner.ID, 1)
+	second := newWidget(t, pool, owner.ID, 2)
+	third := newWidget(t, pool, owner.ID, 3)
+	newWidget(t, pool, other.ID, 4)
+
+	// Newest first, the user's own only, a page at a time.
+	page, err := repo.ListByUserID(t.Context(), owner.ID, 2, 0)
+	if err != nil {
+		t.Fatalf("ListByUserID() error = %v", err)
+	}
+	if len(page) != 2 || page[0].ID != third.ID || page[1].ID != second.ID {
+		t.Fatalf("first page = %d widgets, want the two newest, newest first", len(page))
+	}
+	if !sameWidgetFields(page[0], third) {
+		t.Errorf("first page starts with %+v, want %+v", page[0], third)
+	}
+	rest, err := repo.ListByUserID(t.Context(), owner.ID, 2, 2)
+	if err != nil || len(rest) != 1 || rest[0].ID != first.ID {
+		t.Fatalf("second page = %v, %v, want the oldest widget alone", rest, err)
+	}
+
+	total, err := repo.CountByUserID(t.Context(), owner.ID)
+	if err != nil || total != 3 {
+		t.Errorf("CountByUserID() = %d, %v, want 3", total, err)
+	}
+}
+
+func TestWidgetRepository_Update(t *testing.T) {
+	pool := newDatabase(t)
+	repo := NewWidgetRepository(pool)
+	owner := newUser(t, pool)
+	item := newWidget(t, pool, owner.ID, 1)
+	before := item.UpdatedAt
+
+	changed := sampleWidget(owner.ID, 2)
+	changed.ID = item.ID
+	if err := repo.Update(t.Context(), changed); err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+
+	got, err := repo.GetByID(t.Context(), item.ID, owner.ID)
+	if err != nil {
+		t.Fatalf("GetByID() error = %v", err)
+	}
+	if !sameWidgetFields(got, changed) {
+		t.Errorf("after Update() = %+v, want the fields of %+v", got, changed)
+	}
+	// Update reports the time the database stored. Only that it moved is
+	// checked: created_at is the application's clock and the trigger's
+	// updated_at the database's, so the two cannot be ordered.
+	if !got.UpdatedAt.Equal(changed.UpdatedAt) || got.UpdatedAt.Equal(before) {
+		t.Errorf("UpdatedAt = %v, want the new time Update reported (%v)", got.UpdatedAt, changed.UpdatedAt)
+	}
+}
+
+// Reading, changing and deleting name the owner as well as the widget: one
+// user can never touch another's.
+func TestWidgetRepository_OnlyTheOwner(t *testing.T) {
+	pool := newDatabase(t)
+	repo := NewWidgetRepository(pool)
+	owner, other := newUser(t, pool), newUser(t, pool)
+	item := newWidget(t, pool, owner.ID, 1)
+
+	if _, err := repo.GetByID(t.Context(), item.ID, other.ID); !errors.Is(err, widget.ErrNotFound) {
+		t.Fatalf("GetByID() by another user error = %v, want %v", err, widget.ErrNotFound)
+	}
+	stolen := sampleWidget(other.ID, 2)
+	stolen.ID = item.ID
+	if err := repo.Update(t.Context(), stolen); !errors.Is(err, widget.ErrNotFound) {
+		t.Fatalf("Update() by another user error = %v, want %v", err, widget.ErrNotFound)
+	}
+	if err := repo.Delete(t.Context(), item.ID, other.ID); !errors.Is(err, widget.ErrNotFound) {
+		t.Fatalf("Delete() by another user error = %v, want %v", err, widget.ErrNotFound)
+	}
+	if got, err := repo.GetByID(t.Context(), item.ID, owner.ID); err != nil || !sameWidgetFields(got, item) {
+		t.Fatalf("GetByID() = %v, %v, want the widget untouched", got, err)
+	}
+
+	if err := repo.Delete(t.Context(), item.ID, owner.ID); err != nil {
+		t.Fatalf("Delete() by the owner error = %v", err)
+	}
+	if err := repo.Delete(t.Context(), item.ID, owner.ID); !errors.Is(err, widget.ErrNotFound) {
+		t.Fatalf("second Delete() error = %v, want %v", err, widget.ErrNotFound)
+	}
+}
+
+func TestWidgetRepository_UnknownID(t *testing.T) {
+	pool := newDatabase(t)
+	repo := NewWidgetRepository(pool)
+	owner := newUser(t, pool)
+
+	if _, err := repo.GetByID(t.Context(), uuid.NewV7(), owner.ID); !errors.Is(err, widget.ErrNotFound) {
+		t.Fatalf("GetByID() error = %v, want %v", err, widget.ErrNotFound)
+	}
+}

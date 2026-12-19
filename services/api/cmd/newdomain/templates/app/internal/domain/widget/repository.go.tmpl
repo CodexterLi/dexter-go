@@ -1,0 +1,35 @@
+package widget
+
+import (
+	"context"
+	"errors"
+	"uuid"
+)
+
+// ErrNotFound is returned when the widget does not exist or belongs to another user.
+var ErrNotFound = errors.New("widget not found")
+
+// Repository is the widget repository interface.
+//
+// Every operation on one widget names its owner as well as its ID: a user can
+// never read or change another user's widgets.
+type Repository interface {
+	// Create stores a new widget and assigns its ID and timestamps.
+	Create(ctx context.Context, item *Widget) error
+
+	// GetByID returns a widget of the given user, or ErrNotFound.
+	GetByID(ctx context.Context, id, userID uuid.UUID) (*Widget, error)
+
+	// ListByUserID returns one page of a user's widgets, newest first.
+	ListByUserID(ctx context.Context, userID uuid.UUID, limit, offset int) ([]*Widget, error)
+
+	// CountByUserID returns how many widgets a user has.
+	CountByUserID(ctx context.Context, userID uuid.UUID) (int64, error)
+
+	// Update stores the fields of a widget that can change, or returns
+	// ErrNotFound when its owner has no such widget.
+	Update(ctx context.Context, item *Widget) error
+
+	// Delete removes a widget of the given user, or returns ErrNotFound.
+	Delete(ctx context.Context, id, userID uuid.UUID) error
+}

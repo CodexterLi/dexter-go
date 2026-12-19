@@ -1,0 +1,30 @@
+package widget
+
+import (
+	"time"
+
+	widgetDomain "dexter/services/api/internal/domain/widget"
+)
+
+// Response is a widget as the API returns it.
+type Response struct {
+	ID string `json:"id"` // Widget ID (UUID)
+	{{response_fields}}
+	CreatedAt time.Time `json:"created_at"` // Creation time
+	UpdatedAt time.Time `json:"updated_at"` // Last update time
+}
+
+// ToResponse converts a Widget entity to a Response DTO.
+func ToResponse(item *widgetDomain.Widget) *Response {
+	{{response_body}}
+}
+
+// ToResponses converts a list of widgets. It is never nil: a page without data
+// is sent as [] rather than null.
+func ToResponses(items []*widgetDomain.Widget) []*Response {
+	responses := make([]*Response, 0, len(items))
+	for _, item := range items {
+		responses = append(responses, ToResponse(item))
+	}
+	return responses
+}

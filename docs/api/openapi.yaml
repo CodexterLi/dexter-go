@@ -1,0 +1,1637 @@
+openapi: 3.0.3
+
+info:
+  title: dexter-go API
+  version: 1.0.0
+  description: |
+    dexter-go 的 `api` 服务对外的 HTTP 接口。这份文件是接口的**唯一事实来源**：路由与 DTO 都要和它一致，
+    不一致时 `make test`（`services/api/internal/transport/http/router/openapi_test.go`）会失败。
+    服务间的 gRPC 接口不在这里，见 `pkg/proto`。
+
+    约定：
+
+    - 业务接口挂在 `/api/v1`；JSON 字段用 snake_case；实体 ID 是 UUID 字符串（UUIDv7），当作不透明值处理。
+    - 时间戳 `*_at` 是 RFC 3339 字符串；金额、价格用十进制字符串，不用 JSON 浮点数。
+    - 成功响应直接返回数据对象，不包 `data`；错误统一为
+      `{"error": {"code", "message", "status", "details"}}`，按 Google 的 API 错误模型（AIP-193）：`code` 是 HTTP 状态码，
+      `status` 是规范状态名（和 gRPC 的状态码同一套），`details` 里的 `ErrorInfo.reason` 是具体原因的稳定名字（见下表）。
+      客户端按 `reason` 做分支和查翻译表；`message` 是给开发者看的英文说明，不要拿它当 key。
+    - 登录态是 HttpOnly Cookie（`access_token` / `refresh_token`），也接受 `Authorization: Bearer <access_token>`。
+      access token 过期后调 `POST /api/v1/auth/refresh` 续期。
+    - 令牌是 EdDSA（Ed25519）签名的 JWT：只有签发方持有私钥，其它服务用 `GET /.well-known/jwks.json` 里的公钥在本地验签。
+      固定的 claim：`iss`（签发方）、`sub`（用户 ID，UUID）、`exp`、`iat`、`token_type`（`access` / `refresh`）；
+      头部带 `kid`（公钥的 RFC 7638 指纹）。其它 claim 是后端自己的，验签方应忽略不认识的。
+    - 每次登录是一个会话，令牌里的 `sid` 指向它。登出、`logout-all`、或同一个 refresh token 被用了两次，都会结束会话，
+      这个会话的令牌随即失效，不用等到过期。refresh token 只能用一次：每次续期都换一个新的。
+      会话只有签发方查得到；只拿公钥验签的其它服务看不到吊销，所以 access token 的有效期要短（默认 30 分钟）。
+    - CSRF：浏览器发起的跨源写请求（POST / PUT / PATCH / DELETE）只有来源在 `cors.allowed_origins` 里才放行，
+      否则返回 `403 / PERMISSION_DENIED`。同源请求和非浏览器客户端不受影响，不需要 CSRF token。
+    - 响应里的可选字段没有值时不出现，不会是 `null`（schema 里没列进 `required` 的字段就是这类）；列表没有元素时是 `[]`。
+    - 请求没通过校验（请求体、查询参数或路径参数不合法）时返回 `400 / INVALID_REQUEST`，`message` 里写明字段和原因。
+    - 分页列表用查询参数 `page`（从 1 开始）和 `page_size`（默认 20），响应体是 `PageResponse`；不分页的列表直接返回数组，没有数据时是 `[]`。
+    - 登录方式有两种：钱包签名（Sign-In with Ethereum，`/api/v1/auth/wallet/*`）和 passkey（WebAuthn，`/api/v1/auth/passkey/*`）。
+      passkey 是已有账号的附加登录方式：先用钱包登录，在 `/api/v1/passkeys` 下注册，之后可以直接用它登录。
+      两种方式登录后得到的令牌和会话完全一样。
+    - `POST /mcp` 是给 AI agent 的 Model Context Protocol 接口（`mcp.enabled` 打开时才有），认证方式和工具见该接口的说明。
+    - 限流按客户端 IP 计数（`rate_limit` 配置）：`/api/v1` 下的全部接口和 `/mcp` 共用一个额度，取 nonce、登录、续期另有更严的额度。
+      超出时返回 `429 / RATE_LIMIT_EXCEEDED`，`Retry-After` 头是当前窗口还剩的秒数。
+    - 每个响应都带 `X-Request-ID` 头：请求里带了格式合法的同名头就沿用，否则由服务端生成。排查问题时用它对应日志。
+    - 链路追踪按 W3C Trace Context：请求带了格式合法的 `traceparent` 头就加入那条 trace，否则新开一条；
+      日志里的 `trace_id` 是其中的 trace-id。`telemetry.enabled` 关着时只传递和记录这个 ID；打开后 span 和指标发给 collector。
+
+    | reason | HTTP | status | 含义 |
+    | --- | --- | --- | --- |
+    | `INVALID_REQUEST` | 400 | `INVALID_ARGUMENT` | 请求不合法（校验失败、参数格式不对） |
+    | `UNAUTHENTICATED` | 401 | `UNAUTHENTICATED` | 未认证（缺少、无效或过期的 token，或 token 对应的用户不可用） |
+    | `PERMISSION_DENIED` | 403 | `PERMISSION_DENIED` | 没有权限（含跨源写请求被拒绝） |
+    | `NOT_FOUND` | 404 | `NOT_FOUND` | 资源或路由不存在 |
+    | `ALREADY_EXISTS` | 409 | `ALREADY_EXISTS` | 要创建的资源已经存在 |
+    | `RATE_LIMIT_EXCEEDED` | 429 | `RESOURCE_EXHAUSTED` | 请求过于频繁（限流），`Retry-After` 头给出要等的秒数 |
+    | `INTERNAL_ERROR` | 500 | `INTERNAL` | 服务器内部错误（不带底层原因） |
+    | `USER_NOT_FOUND` | 404 | `NOT_FOUND` | 用户不存在 |
+    | `USER_ALREADY_EXISTS` | 409 | `ALREADY_EXISTS` | 用户已存在 |
+    | `USER_INACTIVE` | 403 | `PERMISSION_DENIED` | 用户已停用 |
+    | `INVALID_CREDENTIALS` | 401 | `UNAUTHENTICATED` | 凭证无效（钱包登录的消息或签名不对、passkey 校验不通过） |
+    | `INVALID_TOKEN` | 401 | `UNAUTHENTICATED` | token 无效 |
+
+    前七个是通用的（`contract.yaml` 的 `x-contract.errors`）。reason 集中定义在 `pkg/core/errors/codes.go`，
+    新增时同步更新上表；reason 一经发布不改名、不复用。
+
+
+servers:
+  - url: http://localhost:8080
+    description: 本地 api 服务（`make run api`）
+
+tags:
+  - name: system
+    description: 服务信息与健康检查
+  - name: auth
+    description: 钱包登录、续期、登出
+  - name: users
+    description: 用户
+  - name: passkeys
+    description: Passkey（WebAuthn）管理（当前登录用户自己的 passkey）；用 passkey 登录在 auth 分组
+  - name: api-keys
+    description: API Key 管理（当前登录用户自己的 key）
+  - name: mcp
+    description: 给 AI agent 的 Model Context Protocol 接口
+  - name: websocket
+    description: 通知推送
+  # +scaffold:tags (make new-domain adds the tag of a new domain above this line)
+
+paths:
+  /:
+    get:
+      tags: [system]
+      summary: 服务名与版本
+      operationId: getRoot
+      responses:
+        "200":
+          description: 服务信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RootResponse"
+
+  /health:
+    get:
+      tags: [system]
+      summary: 健康检查
+      description: |
+        探测 api 服务的各个依赖（每个探针 2 秒超时）。全部通过返回 200，任一失败返回 503，两种情况响应体结构相同。
+        前端和 traefik 的健康检查都读这个接口。
+      operationId: getHealth
+      responses:
+        "200":
+          description: 所有依赖可达
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: ok
+                checks: { db: true, redis: true }
+        "503":
+          description: 至少一个依赖不可达
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+              example:
+                status: degraded
+                checks: { db: false, redis: true }
+
+  /.well-known/jwks.json:
+    get:
+      tags: [auth]
+      summary: 验签用的公钥（JWK Set）
+      description: |
+        返回验证本服务所签令牌用的公钥。其它服务拿它在本地验签，不需要共享密钥，也不需要每个请求回调本服务。
+        只包含公钥；轮换密钥期间会同时列出新旧两把。响应带 `Cache-Control: public, max-age=300`。
+        默认经网关对外可见：`deploy/traefik/dynamic.yaml` 把整个域名的请求都转给 api 服务，MCP 的 OAuth 发现文档也在 `/.well-known/` 下。
+        内网服务可以不经网关，直接访问 api 服务。
+      operationId: getJWKS
+      responses:
+        "200":
+          description: JWK Set
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JWKSResponse"
+
+  /mcp:
+    post:
+      tags: [mcp]
+      summary: MCP 接口（给 AI agent 调用）
+      description: |
+        Model Context Protocol 的 streamable HTTP 端点，无状态：每个 POST 是一次完整的 JSON-RPC 往返，响应是 JSON。
+        agent 通过它列出并调用本服务提供的工具（`tools/list`、`tools/call`）。只在 `mcp.enabled` 打开时存在。
+
+        认证方式有两种，都以某个用户的身份执行，工具不接受参数指定用户：
+        - `X-Api-Key` + `X-Api-Secret`：用户自己创建的 API Key，适合自己的脚本。带了 `X-Api-Key` 就只按这把 key 判断。
+        - `Authorization: Bearer <access_token>`：用户通过 OAuth 授权给某个客户端的令牌（见 `/oauth/authorize`），
+          只对本接口有效。`mcp.oauth.enabled` 关闭时没有这种方式。
+
+        浏览器登录用的会话令牌（Cookie 或 Bearer）在这里**不被接受**：没有人把它授权给 agent。
+
+        没带凭证或令牌无效时返回 `401`，并带 `WWW-Authenticate` 头指向 `/.well-known/oauth-protected-resource/mcp`，
+        客户端据此发现授权服务器并发起授权；令牌无效时头里另有 `error="invalid_token"`。
+
+        当前的工具（都是只读的）：`get_current_user`（当前账号）、`list_api_keys`（当前用户的 API Key，不含 secret）。
+        请求体和响应体的结构由 MCP 规范定义，用 MCP 客户端库对接，不要手写。
+      operationId: mcp
+      security:
+        - apiKeyAuth: []
+          apiSecretAuth: []
+        - mcpOAuth: [mcp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: JSON-RPC 2.0 请求，见 MCP 规范
+              additionalProperties: true
+      responses:
+        "200":
+          description: JSON-RPC 2.0 响应
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          description: 没有凭证或凭证无效
+          headers:
+            WWW-Authenticate:
+              description: |
+                `Bearer resource_metadata="<issuer>/.well-known/oauth-protected-resource/mcp", scope="mcp"`；
+                令牌无效时前面多一个 `error="invalid_token"`。只在 `mcp.oauth.enabled` 打开时返回。
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [mcp]
+      summary: MCP 接口的资源元数据（RFC 9728）
+      description: |
+        告诉 MCP 客户端：`/mcp` 的令牌由哪个授权服务器签发、要申请哪个 scope。
+        同一份内容也在 `/.well-known/oauth-protected-resource/mcp`（客户端优先查这个带路径的地址）。
+        只在 `mcp.oauth.enabled` 打开时存在。响应带 `Cache-Control: public, max-age=300`。
+      operationId: getProtectedResourceMetadata
+      responses:
+        "200":
+          description: 资源元数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProtectedResourceMetadata"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      tags: [mcp]
+      summary: MCP 接口的资源元数据（带路径的地址）
+      description: 与 `/.well-known/oauth-protected-resource` 内容相同；`/mcp` 的 `401` 响应指向这里。
+      operationId: getProtectedResourceMetadataForMCP
+      responses:
+        "200":
+          description: 资源元数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProtectedResourceMetadata"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [mcp]
+      summary: 授权服务器元数据（RFC 8414）
+      description: |
+        本服务就是 `/mcp` 的 OAuth 2.1 授权服务器（MCP 授权规范 2026-07-28），这里列出它的端点和能力：
+        只支持授权码 + PKCE（`S256`），只有公开客户端（`token_endpoint_auth_methods_supported: ["none"]`），
+        scope 只有 `mcp`，授权响应带 `iss`（RFC 9207）。
+
+        **没有动态注册端点**（规范已弃用）。客户端有两种来源：配置 `mcp.oauth.clients` 里预先登记的；
+        或者用 Client ID Metadata Document 表明身份，即 `client_id` 是一个 HTTPS 地址，那里放着描述该客户端的 JSON
+        （`client_id_metadata_document_supported`，由 `mcp.oauth.client_metadata_documents` 控制）。
+      operationId: getAuthorizationServerMetadata
+      responses:
+        "200":
+          description: 授权服务器元数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthorizationServerMetadata"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /oauth/authorize:
+    get:
+      tags: [mcp]
+      summary: 授权端点：请用户同意
+      description: |
+        MCP 客户端把用户的浏览器带到这里申请访问 `/mcp`。这是给浏览器打开的页面，不是 JSON 接口。
+
+        - 浏览器里没有登录会话（`access_token` Cookie）：`302` 到 `mcp.oauth.login_url`，带 `return_to=<本次请求的完整地址>`，
+          登录页在登录成功后跳回这个地址。
+        - `client_id` 不存在，或 `redirect_uri` 不是该客户端登记过的：返回 `400` 的 HTML 错误页，**不跳转**
+          （不能把浏览器送到一个没验证过的地址）。客户端的元数据文档暂时取不到时是 `503` 的错误页。
+        - 其它参数有问题：`302` 回 `redirect_uri`，带 `error`、`error_description`、`state`、`iss`。
+        - 一切正常：返回同意页（HTML），显示客户端自称的名字、它的来源、要跳回的主机和当前登录的账号。
+
+        `redirect_uri` 只能是 `https://…`，或 `http://` 加 `localhost` / `127.0.0.1` / `[::1]`；
+        必须与登记的地址完全相同，本机回环地址不比较端口（RFC 8252）。
+        受 `auth` 限流规则约束。
+      operationId: oauthAuthorize
+      security:
+        - cookieAuth: []
+      parameters:
+        - name: response_type
+          in: query
+          required: true
+          schema: { type: string, enum: [code] }
+        - name: client_id
+          in: query
+          required: true
+          description: 预先登记的客户端 ID，或客户端元数据文档的 HTTPS 地址
+          schema: { type: string }
+        - name: redirect_uri
+          in: query
+          required: true
+          schema: { type: string, format: uri }
+        - name: code_challenge
+          in: query
+          required: true
+          description: PKCE：`BASE64URL(SHA256(code_verifier))`
+          schema: { type: string }
+        - name: code_challenge_method
+          in: query
+          required: true
+          schema: { type: string, enum: [S256] }
+        - name: state
+          in: query
+          description: 客户端的防伪值，原样带回
+          schema: { type: string }
+        - name: scope
+          in: query
+          description: 不传等于 `mcp`
+          schema: { type: string, enum: [mcp] }
+        - name: resource
+          in: query
+          description: 令牌的用途（RFC 8707），只能是 `<issuer>/mcp`；不传等于它
+          schema: { type: string, format: uri }
+      responses:
+        "200":
+          description: 同意页
+          content:
+            text/html:
+              schema: { type: string }
+        "302":
+          description: 跳到登录页，或带着错误跳回客户端的 `redirect_uri`
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+        "400":
+          description: 错误页：客户端或 `redirect_uri` 不被认可
+          content:
+            text/html:
+              schema: { type: string }
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: 错误页：客户端的元数据文档暂时取不到
+          content:
+            text/html:
+              schema: { type: string }
+    post:
+      tags: [mcp]
+      summary: 授权端点：提交用户的决定
+      description: |
+        同意页的表单提交到这里。同意：`303` 回客户端的 `redirect_uri`，带 `code`（60 秒内有效，只能用一次）、`state`、`iss`；
+        拒绝：带 `error=access_denied`。
+        每个同意页只能回答一次，10 分钟内有效，而且只有它显示给的那个用户能回答；否则返回 HTML 错误页。
+        浏览器的跨源写请求按来源拦截（与其它写接口一样）。受 `auth` 限流规则约束。
+      operationId: oauthDecide
+      security:
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [request_id, decision]
+              properties:
+                request_id:
+                  type: string
+                  description: 同意页里带的请求编号
+                decision:
+                  type: string
+                  enum: [approve, deny]
+      responses:
+        "303":
+          description: 跳回客户端的 `redirect_uri`
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+        "400":
+          description: 错误页：请求已过期、已回答过，或表单不完整
+          content:
+            text/html:
+              schema: { type: string }
+        "401":
+          description: 错误页：浏览器里已经没有登录会话
+          content:
+            text/html:
+              schema: { type: string }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /oauth/token:
+    post:
+      tags: [mcp]
+      summary: 令牌端点
+      description: |
+        客户端用授权码（`grant_type=authorization_code`）或 refresh token（`grant_type=refresh_token`）换取令牌。
+        请求体是表单编码。只有公开客户端：用 `client_id` 表明身份，带 `client_secret`、client assertion 或 HTTP Basic 一律 `invalid_client`。
+
+        - 授权码只能试一次（无论成败），必须由申请它的客户端、用同一个 `redirect_uri` 和正确的 `code_verifier` 来换。
+        - refresh token 只能用一次，规则与浏览器会话相同：换出新的一对；被替换后 10 秒内再次出现算并发续期，之后再出现则整个授权作废。
+        - 签发的令牌只对 `/mcp` 有效（`token_type` 为 `mcp_access` / `mcp_refresh`，`aud` 是 `<issuer>/mcp`），普通接口不接受。
+        - 一次授权就是用户的一个会话：`POST /api/v1/auth/logout-all` 会连同它一起结束。
+
+        **错误体不是本 API 的统一格式**，而是 RFC 6749 的 `{"error", "error_description"}`（OAuth 客户端按这个解析）：
+        `invalid_request`、`invalid_grant`、`invalid_target`、`unsupported_grant_type` 为 `400`，`invalid_client` 为 `401`。
+        服务自身故障仍是统一格式的 `500`。响应带 `Cache-Control: no-store`。
+      operationId: oauthToken
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, client_id]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [authorization_code, refresh_token]
+                client_id:
+                  type: string
+                code:
+                  type: string
+                  description: 授权码（`authorization_code`）
+                code_verifier:
+                  type: string
+                  description: PKCE 的原始值，43–128 个字符（`authorization_code`）
+                redirect_uri:
+                  type: string
+                  format: uri
+                  description: 与申请授权码时相同（`authorization_code`）
+                resource:
+                  type: string
+                  format: uri
+                  description: 可选；传了就必须是 `<issuer>/mcp`
+                refresh_token:
+                  type: string
+                  description: 上一次拿到的 refresh token（`refresh_token`）
+      responses:
+        "200":
+          description: 新的一对令牌
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthTokenResponse"
+        "400":
+          description: 请求被拒绝
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthErrorResponse"
+        "401":
+          description: 客户端不被认可（`invalid_client`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: 客户端的元数据文档暂时取不到（`temporarily_unavailable`）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthErrorResponse"
+
+  /ws/stats:
+    get:
+      tags: [websocket]
+      summary: WebSocket 连接数
+      operationId: getWebSocketStats
+      responses:
+        "200":
+          description: 当前连接数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebSocketStatsResponse"
+
+  /ws:
+    get:
+      tags: [websocket]
+      summary: 通知推送（WebSocket 升级）
+      description: |
+        升级为 WebSocket 后订阅 `user:<user_id>` 频道，服务端推送的每条消息是一个 `WebSocketMessage`。
+        由 `bootstrap/server.go` 里的 `http.ServeMux` 直接处理，不经过 Gin 的中间件链。
+
+        **已知问题**：只读 query 里的 `user_id`，没有身份校验，任何人都能订阅任意用户的频道，上线前必须补上鉴权。
+      operationId: connectWebSocket
+      parameters:
+        - name: user_id
+          in: query
+          required: true
+          description: 要订阅的用户 ID。缺失或不是 UUID 时，连接在升级后立即被关闭。
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "101":
+          description: 协议切换为 WebSocket；之后服务端推送 `WebSocketMessage`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WebSocketMessage"
+
+  /api/v1/auth/wallet/nonce:
+    post:
+      tags: [auth]
+      summary: 获取钱包登录要签名的消息
+      description: |
+        返回一条 Sign-In with Ethereum（EIP-4361）消息和其中的 nonce。前端把 `message` **原样**交给钱包签名
+        （`personal_sign`），再连同签名一起提交给登录接口；不要自己拼消息，也不要改动任何字符。
+
+        消息里写明了发起签名的站点（`siwe.domain` / `siwe.uri`）、钱包地址、nonce、签发和过期时间，钱包会把这些展示给用户。
+        每条消息只能用一次，默认 5 分钟内有效（`siwe.nonce_ttl`）。
+      operationId: getWalletNonce
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletNonceRequest"
+      responses:
+        "200":
+          description: nonce 与待签名消息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WalletNonceResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/wallet/login:
+    post:
+      tags: [auth]
+      summary: 钱包登录
+      description: |
+        用钱包地址登录，首次登录自动注册。成功后通过 `Set-Cookie` 下发 `access_token` 与 `refresh_token`
+        （HttpOnly），响应体只带用户的基本信息。
+
+        `message` 必须是 nonce 接口为这个地址签发、且还没用过的那条消息，`signature` 是钱包对它的 EIP-191 签名。
+        下列情况都返回 `401 / INVALID_CREDENTIALS`，`message` 说明是哪一种：消息已过期或已用过、消息不是签发给这个钱包的那条、签名与钱包不符。
+        一条消息只有一次机会：无论成败，用过即作废，再登录要重新取。合约钱包（EIP-1271）的签名目前不支持。
+      operationId: walletLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WalletLoginRequest"
+      responses:
+        "200":
+          description: 登录成功
+          headers:
+            Set-Cookie:
+              description: "`access_token` 与 `refresh_token` 两个 HttpOnly Cookie"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: 登出
+      description: |
+        结束当前会话并清除两个认证 Cookie。会话从 `refresh_token` / `access_token` Cookie（或 `Authorization: Bearer`）里认出，
+        结束后这两个令牌立即失效。不要求令牌有效：令牌已过期、缺失或无效时照样返回 200，只清 Cookie。
+      operationId: logout
+      responses:
+        "200":
+          description: 会话已结束，Cookie 已清除
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/logout-all:
+    post:
+      tags: [auth]
+      summary: 登出所有设备
+      description: 结束当前用户的全部会话（所有设备、所有浏览器），并清除本次请求的认证 Cookie。
+      operationId: logoutAll
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 全部会话已结束
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: 用 refresh token 续期
+      description: |
+        读取 `refresh_token` Cookie，校验通过后通过 `Set-Cookie` 下发一对新 token。
+        前端的请求层在遇到 401 时会自动调用一次，再重放原请求。
+
+        refresh token 只能用一次：续期后旧的作废。旧的 refresh token 再次出现说明它被复制过，整个会话会被结束（两边都要重新登录）。
+        同时发出的两个续期请求（两个标签页、重试）不算：被替换后 10 秒内再用旧 token，会拿到同一个会话的新 token。
+      operationId: refreshTokens
+      security:
+        - refreshCookie: []
+      responses:
+        "200":
+          description: 已续期
+          headers:
+            Set-Cookie:
+              description: 新的 `access_token` 与 `refresh_token`
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/me:
+    get:
+      tags: [auth]
+      summary: 当前登录用户
+      description: 与 `GET /api/v1/users/me` 相同，前端用它判断登录态。
+      operationId: getAuthMe
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/passkeys/registration/options:
+    post:
+      tags: [passkeys]
+      summary: 取创建 passkey 用的参数
+      description: |
+        为当前用户开始一次 passkey 注册。把返回的 `publicKey` 交给浏览器：
+        `navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(publicKey) })`。
+        参数里已经排除了用户已有的 passkey，并要求创建可发现凭证（登录时不用先输入账号）。
+        其中的 challenge 只能用一次，默认 5 分钟内有效（`passkey.challenge_ttl`）。
+      operationId: beginPasskeyRegistration
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: WebAuthn 创建参数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyOptionsResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/passkeys:
+    post:
+      tags: [passkeys]
+      summary: 注册 passkey
+      description: |
+        提交浏览器创建出的凭证（`credential.toJSON()`），校验通过后保存为当前用户的一个 passkey。
+        校验内容：challenge 是发给这个用户且还没用过的、来源页面在 `passkey.origins` 里、凭证绑定的是 `passkey.rp_id`。
+        challenge 过期或已用过、校验不通过都返回 `400 / INVALID_REQUEST`；这个凭证已经注册过返回 `409 / ALREADY_EXISTS`。
+      operationId: registerPasskey
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeyRegisterRequest"
+      responses:
+        "201":
+          description: 已注册
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    get:
+      tags: [passkeys]
+      summary: 列出当前用户的 passkey
+      description: 只有名称和时间，不含公钥等凭证内容。没有 passkey 时返回空数组。
+      operationId: listPasskeys
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: passkey 列表，新的在前
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/PasskeyResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/passkeys/{id}:
+    delete:
+      tags: [passkeys]
+      summary: 删除 passkey
+      description: 删除当前用户的一个 passkey。用它登录产生的会话不受影响；要让那些会话失效，调用 `logout-all`。
+      operationId: deletePasskey
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: passkey ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/passkey/options:
+    post:
+      tags: [auth]
+      summary: 取 passkey 登录用的参数
+      description: |
+        开始一次 passkey 登录。把返回的 `publicKey` 交给浏览器：
+        `navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey) })`。
+        不需要先知道是哪个用户：浏览器列出设备上属于本站的 passkey，用户选中的那个指明了账号。
+        其中的 challenge 只能用一次，默认 5 分钟内有效。
+      operationId: beginPasskeySignIn
+      responses:
+        "200":
+          description: WebAuthn 请求参数
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyOptionsResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/auth/passkey/login:
+    post:
+      tags: [auth]
+      summary: passkey 登录
+      description: |
+        提交浏览器取回的断言（`credential.toJSON()`）。校验通过后和钱包登录一样：通过 `Set-Cookie` 下发
+        `access_token` 与 `refresh_token`，开始一个新会话。
+        下列情况都返回 `401 / INVALID_CREDENTIALS`，`message` 说明是哪一种：challenge 已过期或已用过、passkey 校验不通过
+        （没注册过、签名不对、来源页面不对、签名计数器倒退）。用户已停用返回 `403 / USER_INACTIVE`。
+      operationId: passkeySignIn
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasskeySignInRequest"
+      responses:
+        "200":
+          description: 登录成功
+          headers:
+            Set-Cookie:
+              description: "`access_token` 与 `refresh_token` 两个 HttpOnly Cookie"
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/users/me:
+    get:
+      tags: [users]
+      summary: 当前登录用户
+      operationId: getUserMe
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: 当前用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/users/{id}:
+    get:
+      tags: [users]
+      summary: 按 ID 查用户
+      operationId: getUserById
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 用户 ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/api-keys:
+    post:
+      tags: [api-keys]
+      summary: 创建 API Key
+      description: 为当前用户创建一个 API Key。`secret` 只在这次响应里返回，服务端只保存它的哈希。
+      operationId: createApiKey
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateApiKeyRequest"
+      responses:
+        "201":
+          description: 已创建
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateApiKeyResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    get:
+      tags: [api-keys]
+      summary: 列出当前用户的 API Key
+      description: 不含 `secret`。没有 key 时返回空数组。
+      operationId: listApiKeys
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      responses:
+        "200":
+          description: API Key 列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ApiKeyResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/api-keys/{id}/revoke:
+    put:
+      tags: [api-keys]
+      summary: 吊销 API Key
+      description: 吊销后 key 仍在列表里，`is_active` 变为 false。只能操作自己的 key。
+      operationId: revokeApiKey
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: API Key 的 ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: 已吊销
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/v1/api-keys/{id}:
+    delete:
+      tags: [api-keys]
+      summary: 删除 API Key
+      description: 只能删除自己的 key。
+      operationId: deleteApiKey
+      security:
+        - cookieAuth: []
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: API Key 的 ID
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  # +scaffold:paths (make new-domain adds the paths of a new domain above this line)
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: access_token
+      description: 登录后下发的 HttpOnly Cookie（优先使用）
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "非浏览器客户端可以用 `Authorization: Bearer <access_token>`"
+    mcpOAuth:
+      type: oauth2
+      description: 用户通过 OAuth 授权给 MCP 客户端的令牌，只对 `/mcp` 有效
+      flows:
+        authorizationCode:
+          authorizationUrl: /oauth/authorize
+          tokenUrl: /oauth/token
+          refreshUrl: /oauth/token
+          scopes:
+            mcp: 以该用户的身份调用 MCP 工具
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+      description: API Key，与 `X-Api-Secret` 一起使用；目前只有 `/mcp` 接受
+    apiSecretAuth:
+      type: apiKey
+      in: header
+      name: X-Api-Secret
+      description: API Key 的 secret，创建时只返回一次
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
+      description: 只用于 `POST /api/v1/auth/refresh`
+
+  headers:
+    X-Request-ID:
+      description: 本次请求的 ID，与服务端日志里的 `request_id` 字段一致
+      schema:
+        type: string
+        example: 019a2b31-fa82-7e7a-9ab2-b543809a7f16
+
+  responses:
+    BadRequest:
+      description: 请求参数不合法
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/X-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: 400
+              message: invalid user id
+              status: INVALID_ARGUMENT
+              details:
+                - { "@type": type.googleapis.com/google.rpc.ErrorInfo, reason: INVALID_REQUEST, domain: dexter }
+    Unauthorized:
+      description: 未认证：缺少 token、token 无效或过期，或 token 对应的用户不存在 / 已停用
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/X-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: 401
+              message: missing authentication token
+              status: UNAUTHENTICATED
+              details:
+                - { "@type": type.googleapis.com/google.rpc.ErrorInfo, reason: UNAUTHENTICATED, domain: dexter }
+    Forbidden:
+      description: 没有权限：跨源写请求被拒绝（`PERMISSION_DENIED`），或用户已停用（`USER_INACTIVE`）
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/X-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: 403
+              message: cross-origin request rejected
+              status: PERMISSION_DENIED
+              details:
+                - { "@type": type.googleapis.com/google.rpc.ErrorInfo, reason: PERMISSION_DENIED, domain: dexter }
+    Conflict:
+      description: 资源冲突：要创建的资源已经存在
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/X-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: 409
+              message: this passkey is already registered
+              status: ALREADY_EXISTS
+              details:
+                - { "@type": type.googleapis.com/google.rpc.ErrorInfo, reason: ALREADY_EXISTS, domain: dexter }
+    TooManyRequests:
+      description: 请求过于频繁，被限流；`/api/v1` 下的任何接口都可能返回
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/X-Request-ID"
+        Retry-After:
+          description: 当前限流窗口还剩的秒数，至少为 1
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: 429
+              message: "too many requests, retry later"
+              status: RESOURCE_EXHAUSTED
+              details:
+                - { "@type": type.googleapis.com/google.rpc.ErrorInfo, reason: RATE_LIMIT_EXCEEDED, domain: dexter }
+    NotFound:
+      description: 资源不存在（用户为 `USER_NOT_FOUND`；API Key 和 passkey 没有独立的 reason，用 `NOT_FOUND`）
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/X-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: 404
+              message: user not found
+              status: NOT_FOUND
+              details:
+                - { "@type": type.googleapis.com/google.rpc.ErrorInfo, reason: USER_NOT_FOUND, domain: dexter }
+    InternalError:
+      description: 服务器内部错误；响应不带底层错误详情，用 `X-Request-ID` 到日志里查
+      headers:
+        X-Request-ID:
+          $ref: "#/components/headers/X-Request-ID"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error:
+              code: 500
+              message: internal server error
+              status: INTERNAL
+              details:
+                - { "@type": type.googleapis.com/google.rpc.ErrorInfo, reason: INTERNAL_ERROR, domain: dexter }
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorDetail"
+
+    ErrorDetail:
+      type: object
+      required: [code, message, status, details]
+      properties:
+        code:
+          type: integer
+          description: HTTP 状态码，与响应行一致
+          example: 404
+        message:
+          type: string
+          description: 面向开发者的英文说明，不是给终端用户展示的文案，也不要当作 key
+          example: user not found
+        status:
+          type: string
+          description: 规范状态名（google.rpc.Code），见文档开头的表
+          example: NOT_FOUND
+        details:
+          type: array
+          description: 机器可读的细节；总是带一个 `ErrorInfo`
+          items:
+            $ref: "#/components/schemas/ErrorInfo"
+
+    ErrorInfo:
+      type: object
+      description: google.rpc.ErrorInfo，错误的稳定标识
+      required: ["@type", reason, domain]
+      properties:
+        "@type":
+          type: string
+          enum: [type.googleapis.com/google.rpc.ErrorInfo]
+        reason:
+          type: string
+          description: 具体原因（见文档开头的表）；客户端按它做分支和多语言文案的 key
+          example: USER_NOT_FOUND
+        domain:
+          type: string
+          description: reason 所属的系统，固定为 `dexter`
+          example: dexter
+
+    ProtectedResourceMetadata:
+      type: object
+      description: 受保护资源的元数据（RFC 9728）
+      required: [resource, authorization_servers, scopes_supported, bearer_methods_supported]
+      properties:
+        resource:
+          type: string
+          format: uri
+          description: MCP 接口的地址，也是令牌 `aud` 的值
+        authorization_servers:
+          type: array
+          description: 签发令牌的授权服务器，即本服务的 `mcp.oauth.issuer`
+          items: { type: string, format: uri }
+        scopes_supported:
+          type: array
+          items: { type: string, enum: [mcp] }
+        bearer_methods_supported:
+          type: array
+          items: { type: string, enum: [header] }
+
+    AuthorizationServerMetadata:
+      type: object
+      description: 授权服务器的元数据（RFC 8414）
+      required:
+        - issuer
+        - authorization_endpoint
+        - token_endpoint
+        - response_types_supported
+        - grant_types_supported
+        - code_challenge_methods_supported
+        - token_endpoint_auth_methods_supported
+        - scopes_supported
+        - authorization_response_iss_parameter_supported
+        - client_id_metadata_document_supported
+      properties:
+        issuer:
+          type: string
+          format: uri
+        authorization_endpoint:
+          type: string
+          format: uri
+        token_endpoint:
+          type: string
+          format: uri
+        response_types_supported:
+          type: array
+          items: { type: string, enum: [code] }
+        grant_types_supported:
+          type: array
+          items: { type: string, enum: [authorization_code, refresh_token] }
+        code_challenge_methods_supported:
+          type: array
+          items: { type: string, enum: [S256] }
+        token_endpoint_auth_methods_supported:
+          type: array
+          items: { type: string, enum: [none] }
+        scopes_supported:
+          type: array
+          items: { type: string, enum: [mcp] }
+        authorization_response_iss_parameter_supported:
+          type: boolean
+          description: 授权响应带 `iss`（RFC 9207）
+        client_id_metadata_document_supported:
+          type: boolean
+          description: 是否接受用元数据文档地址作 `client_id` 的客户端
+
+    OAuthTokenResponse:
+      type: object
+      description: 令牌端点的成功响应（RFC 6749 第 5.1 节）
+      required: [access_token, token_type, expires_in, refresh_token, scope]
+      properties:
+        access_token:
+          type: string
+          description: 调用 `/mcp` 用的令牌
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+          description: access token 的有效期（秒）
+        refresh_token:
+          type: string
+          description: 只能用一次；每次续期换一个新的
+        scope:
+          type: string
+          enum: [mcp]
+
+    OAuthErrorResponse:
+      type: object
+      description: 令牌端点的错误响应（RFC 6749 第 5.2 节），不是本 API 的统一错误格式
+      required: [error, error_description]
+      properties:
+        error:
+          type: string
+          description: 错误码，客户端按它分支
+          example: invalid_grant
+        error_description:
+          type: string
+          description: 给开发者看的说明
+          example: the authorization code is invalid, expired or already used
+
+    JWKSResponse:
+      type: object
+      description: JWK Set（RFC 7517）
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/JWK"
+
+    JWK:
+      type: object
+      description: 一把 Ed25519 公钥（RFC 8037）
+      required: [kty, crv, x, kid, use, alg]
+      properties:
+        kty:
+          type: string
+          enum: [OKP]
+        crv:
+          type: string
+          enum: [Ed25519]
+        x:
+          type: string
+          description: 公钥，base64url 无填充
+        kid:
+          type: string
+          description: 密钥 ID：公钥的 RFC 7638 指纹，与令牌头部的 `kid` 对应
+        use:
+          type: string
+          enum: [sig]
+        alg:
+          type: string
+          enum: [EdDSA]
+
+    RootResponse:
+      type: object
+      required: [message, version]
+      properties:
+        message:
+          type: string
+          example: Dexter API
+        version:
+          type: string
+          example: v1
+
+    HealthResponse:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+          description: 全部探针通过为 `ok`，否则为 `degraded`
+        checks:
+          type: object
+          description: 探针名（目前是 `db`、`redis`）→ 是否可达
+          additionalProperties:
+            type: boolean
+
+    WebSocketStatsResponse:
+      type: object
+      required: [connected_clients]
+      properties:
+        connected_clients:
+          type: integer
+          description: 当前 WebSocket 连接数
+
+    WebSocketMessage:
+      type: object
+      required: [type, channel, data, created_at]
+      properties:
+        type:
+          type: string
+          description: 消息类型
+        channel:
+          type: string
+          description: 频道，例如 `user:<user_id>`
+        user_id:
+          type: string
+          format: uuid
+          description: 目标用户；面向整个频道的消息不带这个字段
+        data:
+          description: 消息载荷，结构由 `type` 决定
+        created_at:
+          type: integer
+          format: int64
+          description: 创建时间（Unix 秒）
+
+    WalletNonceRequest:
+      type: object
+      required: [wallet_address]
+      properties:
+        wallet_address:
+          type: string
+          minLength: 42
+          maxLength: 42
+          description: 钱包地址（`0x` + 40 位十六进制）
+          example: "0x000000000000000000000000000000000000dEaD"
+
+    WalletNonceResponse:
+      type: object
+      required: [nonce, message]
+      properties:
+        nonce:
+          type: string
+          description: 随机 nonce
+        message:
+          type: string
+          description: 交给钱包签名的消息
+
+    WalletLoginRequest:
+      type: object
+      required: [wallet_address, signature, message]
+      properties:
+        wallet_address:
+          type: string
+          minLength: 42
+          maxLength: 42
+          description: 钱包地址（`0x` + 40 位十六进制）
+        signature:
+          type: string
+          description: 钱包对 `message` 的签名
+        message:
+          type: string
+          description: 被签名的消息（来自 nonce 接口）
+
+    LoginResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          type: object
+          required: [id, wallet_address]
+          properties:
+            id:
+              type: string
+              format: uuid
+              description: 用户 ID
+            wallet_address:
+              type: string
+              description: 钱包地址（小写）
+
+    PasskeyOptionsResponse:
+      type: object
+      description: |
+        WebAuthn 参数，结构由 WebAuthn 规范定义（注册时是 `PublicKeyCredentialCreationOptionsJSON`，
+        登录时是 `PublicKeyCredentialRequestOptionsJSON`），原样交给浏览器即可，不要自己解析或修改。
+      required: [publicKey]
+      properties:
+        publicKey:
+          type: object
+          additionalProperties: true
+
+    PasskeyRegisterRequest:
+      type: object
+      required: [credential]
+      properties:
+        name:
+          type: string
+          maxLength: 50
+          description: 给这个 passkey 起的名字，便于区分；不传时为 `Passkey`
+        credential:
+          type: object
+          additionalProperties: true
+          description: 浏览器 `navigator.credentials.create()` 返回的凭证，用 `toJSON()` 序列化
+
+    PasskeySignInRequest:
+      type: object
+      required: [credential]
+      properties:
+        credential:
+          type: object
+          additionalProperties: true
+          description: 浏览器 `navigator.credentials.get()` 返回的凭证，用 `toJSON()` 序列化
+
+    PasskeyResponse:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        last_used_at:
+          type: string
+          format: date-time
+          description: 最近一次用它登录的时间；没用过时不出现
+        created_at:
+          type: string
+          format: date-time
+
+    MessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          example: logout successful
+
+    UserResponse:
+      type: object
+      required: [id, wallet_address, is_active, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: 用户 ID
+        wallet_address:
+          type: string
+          description: 钱包地址（小写）
+        is_active:
+          type: boolean
+          description: 账户是否可用
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        last_login_at:
+          type: string
+          format: date-time
+          description: 最近一次登录时间；从未登录过时不出现
+
+    CreateApiKeyRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: key 的名称
+        expires_in:
+          type: integer
+          description: 有效期（秒）；不传表示永不过期
+
+    CreateApiKeyResponse:
+      type: object
+      required: [id, name, key, secret, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key:
+          type: string
+          description: key 的公开标识
+        secret:
+          type: string
+          description: 明文 secret，只在创建时返回这一次
+        expires_at:
+          type: string
+          format: date-time
+          description: 过期时间；永不过期时不出现
+        created_at:
+          type: string
+          format: date-time
+
+    ApiKeyResponse:
+      type: object
+      required: [id, name, key, is_active, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        key:
+          type: string
+          description: key 的公开标识
+        is_active:
+          type: boolean
+          description: 吊销后为 false
+        expires_at:
+          type: string
+          format: date-time
+          description: 过期时间；永不过期时不出现
+        last_used_at:
+          type: string
+          format: date-time
+          description: 最近一次使用时间；从未使用过时不出现
+        created_at:
+          type: string
+          format: date-time
+
+    PageResponse:
+      type: object
+      description: 分页列表的外壳。接口返回分页数据时用它包一层，`list` 里放该接口自己的元素类型。
+      required: [list, total, page, page_size]
+      properties:
+        list:
+          type: array
+          description: 当前页的数据；没有数据时是空数组，不是 null
+          items: {}
+        total:
+          type: integer
+          description: 符合条件的总条数
+        page:
+          type: integer
+          description: 当前页码，从 1 开始
+        page_size:
+          type: integer
+          description: 每页条数
+
+    # +scaffold:schemas (make new-domain adds the schemas of a new domain above this line)

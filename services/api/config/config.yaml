@@ -1,0 +1,155 @@
+# Dexter configuration template
+# Copy this file and adjust it for your environment
+# Every key in this file can be overridden by an environment variable named after
+# its upper-cased path, e.g. JWT_PRIVATE_KEY, DATABASE_PASSWORD, SERVER_PORT.
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  grpc_port: 50051  # gRPC server port
+  mode: "debug"     # debug, release, test
+  trusted_proxies: []  # X-Forwarded-For / X-Real-IP are untrusted by default; add proxy IPs/CIDRs when deployed behind a reverse proxy
+  trusted_platform: "" # optional: cloudflare, flyio, google_app_engine, or a custom trusted header
+  pprof_addr: ""       # optional net/http/pprof listener (incl. /debug/pprof/goroutineleak), e.g. "127.0.0.1:6060"; empty disables it. Never expose it publicly
+
+database:
+  host: "localhost"  # local development database
+  port: 5432
+  user: "postgres"
+  password: "change-me"  # placeholder; pass the real one with DATABASE_PASSWORD (docs/dev/02-本地开发.md)
+  dbname: "dexter_db"
+  sslmode: "disable"
+  require_auth: ""  # set to "scram-sha-256" in production to restrict PostgreSQL auth methods
+  max_conns: 25
+  min_conns: 0  # pgxpool minimum resident connections; 0 creates connections on demand
+  conn_max_lifetime: 5m
+
+redis:
+  host: "localhost"  # local development Redis
+  port: 6379
+  username: "admin"
+  password: "change-me"  # placeholder; pass the real one with REDIS_PASSWORD
+  db: 0
+  pool_size: 15
+  min_idle_conns: 8
+  protocol: 0          # 0=go-redis default, 2=RESP2, 3=RESP3
+  read_buffer: 0       # 0=go-redis default 32KiB; increase for large responses, decrease for many connections
+  write_buffer: 0      # 0=go-redis default 32KiB; increase for large pipelines
+  tls_enabled: false  # rediss:// means TLS encryption
+  disable_identity: false  # set to true for Redis proxies that don't support CLIENT SETINFO
+
+jwt:
+  # Tokens are signed with an Ed25519 key (EdDSA): the api service holds the private key,
+  # other services verify with the public key served at /.well-known/jwks.json.
+  issuer: "dexter-go"                      # "iss" claim; verifiers accept only this issuer
+  private_key: ""                          # PKCS#8 PEM, or its base64 body on one line (env: JWT_PRIVATE_KEY)
+  private_key_file: "config/jwt.dev.pem"   # used when private_key is empty; in debug mode it is created on first start (*.pem is git-ignored)
+  previous_public_keys: []                 # public keys this service signed with before a key rotation; their tokens stay valid and still need a live session
+  trusted_public_keys: []                  # public keys of other issuers; their tokens pass on the signature alone (no session here, so no revocation)
+  access_token_expire: 30m      # keep it short: services that verify with the public key alone cannot see a logout
+  refresh_token_expire: 168h
+
+cookie:
+  domain: "localhost"  # local development
+  secure: false        # allows plain HTTP
+  same_site: "lax"
+
+siwe:
+  # Sign-In with Ethereum (EIP-4361): the message a wallet shows its user and signs to log in.
+  domain: "localhost:5173"         # host[:port] of the site asking for the signature; wallets warn when the page differs
+  uri: "http://localhost:5173"     # that site's origin
+  statement: "Sign in to Dexter."  # one line telling the user what they sign; may be empty
+  chain_id: 1                      # EIP-155 chain ID shown to the user; the signature does not depend on it
+  nonce_ttl: 5m                    # how long an issued message may be signed and returned; each one works once
+
+passkey:
+  # Passkeys (WebAuthn): signing in with a device credential instead of a wallet signature.
+  rp_id: "localhost"                   # the domain passkeys are bound to, no scheme or port; changing it later orphans every passkey
+  rp_name: "Dexter"                    # shown by the browser when a passkey is created
+  origins: ["http://localhost:5173"]   # pages allowed to create and use passkeys
+  challenge_ttl: 5m                    # how long the user has to complete a ceremony
+
+mcp:
+  # Model Context Protocol endpoint (POST /mcp): lets AI agents call the service's tools.
+  # An agent authenticates with an API key (X-Api-Key / X-Api-Secret) or with an OAuth access
+  # token a user granted it. The browser session cookie is not accepted there.
+  enabled: true
+  oauth:
+    # Makes this service the OAuth 2.1 authorization server of /mcp (MCP authorization, revision
+    # 2026-07-28): an agent discovers it, sends the user to a consent page and gets tokens that
+    # open /mcp and nothing else. Off: /mcp takes API keys only.
+    enabled: true
+    issuer: "http://localhost:8080"            # public base URL of this API, scheme and host only; https outside development
+    login_url: "http://localhost:5173/login"   # frontend sign-in page; gets ?return_to=<authorization URL> to come back to
+    client_metadata_documents: true            # accept clients that identify themselves with an HTTPS URL of a metadata document
+    # Clients known in advance; they win over a fetched document. A client_id may be a metadata document
+    # URL: that pins the client to the redirect URIs listed here, and is how a known client gets in where its
+    # document cannot be fetched (no outbound access, or a resolver that answers with reserved addresses).
+    #   - {client_id: "my-agent", name: "My agent", redirect_uris: ["http://127.0.0.1/callback"]}
+    clients: []
+
+grpc:
+  # The gRPC server (server.grpc_port) other services call, such as the worker.
+  auth_token: ""       # token callers must present (env: GRPC_AUTH_TOKEN); empty accepts every caller, which release mode refuses
+  tls:
+    enabled: false     # without TLS the token travels in clear text: keep the port on a private network
+    cert_file: ""      # this server's certificate and key
+    key_file: ""
+    ca_file: ""        # when set, callers must present a certificate signed by this CA (mutual TLS)
+
+rate_limit:
+  # Requests allowed per client IP in each window, counted in Redis so every replica shares the count.
+  # The client IP comes from server.trusted_proxies: behind a reverse proxy list the proxy there,
+  # otherwise every client shares the proxy's address and its one counter.
+  enabled: true
+  timeout: 200ms     # longest one counter lookup may take; past it the request is let through, so a hanging Redis cannot stall the API
+  auth:              # wallet nonce / login, token refresh: the endpoints open to guessing and flooding
+    requests: 20     # 0 = no limit
+    window: 1m
+  api:               # every route under /api/v1, the ones above included
+    requests: 600
+    window: 1m
+
+telemetry:
+  # OpenTelemetry. Trace IDs are generated, propagated (W3C traceparent) and logged either way;
+  # this switch decides whether spans and metrics are sent to a collector over OTLP/HTTP.
+  enabled: false                      # true with an empty or malformed endpoint refuses to start
+  endpoint: "http://localhost:4318"   # OTLP/HTTP base URL of the collector (/v1/traces and /v1/metrics are appended)
+  service_name: ""                    # service.name of the telemetry; empty means the service's name (api)
+  sample_ratio: 1.0                   # share of new traces recorded (0..1); a caller's sampling decision is kept
+
+cors:
+  # Besides CORS, this list is the set of origins trusted to send state-changing requests
+  # (POST/PUT/PATCH/DELETE) from the browser: anything else is rejected with 403 as CSRF protection.
+  # Use exact "scheme://host[:port]" values; "*" never grants cross-origin writes.
+  allowed_origins:
+    - "http://localhost:3000"
+    - "http://localhost:8080"
+  allowed_methods:
+    - "GET"
+    - "POST"
+    - "PUT"
+    - "DELETE"
+    - "OPTIONS"
+  allowed_headers:
+    - "Origin"
+    - "Content-Type"
+    - "Accept"
+    - "Authorization"
+  allow_credentials: true
+
+log:
+  level: "debug"    # show all logs in development
+  format: "console" # human-readable format
+
+# Wallet configuration (optional, for Web3 projects)
+wallet:
+  private_key: ""  # system wallet private key (without the 0x prefix)
+
+# Blockchain listener configuration (used by Worker)
+blockchain:
+  ws_url: ""                      # WebSocket RPC URL (e.g. wss://mainnet.infura.io/ws/v3/xxx)
+  rpc_url: ""                     # HTTP RPC URL (e.g. https://mainnet.infura.io/v3/xxx)
+  payment_contract_address: ""    # contract address to listen on
+  from_block: 0                   # block number to start listening from (0 means latest)
+  health_check_interval: 1m       # health check interval

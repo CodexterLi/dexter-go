@@ -1,0 +1,53 @@
+# Single-host deployment - PostgreSQL (self-hosted)
+# Deployed independently and brought up by hand before api/worker; the CI deploy job only
+# rsyncs this directory and never restarts this container.
+#
+# Data lives in the named volume dexter-postgres-data, never in a bind mount under this
+# directory: the deploy workflow rsyncs deploy/ with --delete and would wipe bind-mounted data.
+# Secrets come from ./.env (excluded from the rsync), see README.md.
+
+name: dexter-postgres
+
+services:
+  postgres:
+    image: postgres:latest  # major upgrades need pg_upgrade or dump/restore, see README.md
+    container_name: dexter-postgres
+    restart: unless-stopped
+    shm_size: 256mb        # parallel queries and large sorts need more than Docker's 64mb default
+    stop_grace_period: 1m  # give PostgreSQL time to checkpoint on shutdown
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"  # loopback only; reach it from outside via an SSH tunnel
+    volumes:
+      - postgres-data:/var/lib/postgresql  # 18+ images keep PGDATA at /var/lib/postgresql/<major>/docker; mount the parent so data (and pg_upgrade) works
+      - ./initdb:/docker-entrypoint-initdb.d:ro  # *.sql / *.sh run once, only when the data volume is empty
+    environment:
+      - TZ=Asia/Singapore
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
+      - POSTGRES_DB=${POSTGRES_DB:-dexter_db}
+      - POSTGRES_HOST_AUTH_METHOD=scram-sha-256  # pairs with database.require_auth: "scram-sha-256" in the api config
+      - POSTGRES_INITDB_ARGS=--data-checksums    # only applied when the cluster is first initialised
+    networks:
+      - dexter-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    # Uncomment to size the server for the host (applied on every start, no re-init needed):
+    # command:
+    #   - postgres
+    #   - -c
+    #   - shared_buffers=512MB
+    #   - -c
+    #   - max_connections=200
+
+volumes:
+  postgres-data:
+    name: dexter-postgres-data
+
+networks:
+  dexter-network:
+    name: dexter-network
+    external: true  # use the existing network (created by traefik)

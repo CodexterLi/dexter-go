@@ -1,0 +1,13 @@
+version: "2"
+
+formatters:
+  enable:
+    - gci
+  settings:
+    gci:
+      # Import groups: standard library / this project / third party (code standard 5.2).
+      sections:
+        - standard
+        - prefix(dexter/pkg,dexter/services)
+        - default
+      custom-order: true

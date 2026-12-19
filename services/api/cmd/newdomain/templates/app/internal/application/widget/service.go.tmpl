@@ -1,0 +1,119 @@
+// Package widget is the application service of the widget domain.
+//
+// Position in the DDD layering: it lives in the application layer and holds
+// the rules of the use cases (how large a page may be, and whatever a widget
+// has to satisfy before it is stored); persistence is delegated to the
+// injected domain/widget.Repository. Every operation acts for one user, who
+// can only reach their own widgets.
+package widget
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+	"uuid"
+
+	apperrors "dexter/pkg/core/errors"
+	"dexter/services/api/internal/domain/widget"
+)
+
+// MaxPageSize is the largest page List returns.
+const MaxPageSize = 100
+
+// errPageTooLarge passes the request binding, so it is answered here, as a 400
+// with a message naming the field.
+var errPageTooLarge = apperrors.ErrBadRequest.WithMessage(fmt.Sprintf("page_size must be at most %d", MaxPageSize))
+
+// Input is what a caller sets on a widget: every field except the ones the
+// service and the database manage (ID, owner, timestamps).
+type Input struct {
+	{{input_struct_fields}}
+}
+
+// apply copies the input onto a widget.
+func (in Input) apply(item *widget.Widget) {
+	{{apply_lines}}
+}
+
+// Service defines the widget service interface.
+type Service interface {
+	// Create creates a widget for a user.
+	Create(ctx context.Context, userID uuid.UUID, in Input) (*widget.Widget, error)
+
+	// Get returns one of a user's widgets. It returns widget.ErrNotFound when
+	// the user has no such widget.
+	Get(ctx context.Context, id, userID uuid.UUID) (*widget.Widget, error)
+
+	// List returns one page of a user's widgets, newest first, and how many
+	// they have in total. Pages are numbered from 1.
+	List(ctx context.Context, userID uuid.UUID, page, pageSize int) ([]*widget.Widget, int64, error)
+
+	// Update replaces what a caller sets on one of a user's widgets.
+	Update(ctx context.Context, id, userID uuid.UUID, in Input) (*widget.Widget, error)
+
+	// Delete deletes one of a user's widgets.
+	Delete(ctx context.Context, id, userID uuid.UUID) error
+}
+
+type service struct {
+	repo widget.Repository
+}
+
+// NewService creates a widget service.
+func NewService(repo widget.Repository) Service {
+	return &service{repo: repo}
+}
+
+// Create creates a widget for a user.
+func (s *service) Create(ctx context.Context, userID uuid.UUID, in Input) (*widget.Widget, error) {
+	item := &widget.Widget{UserID: userID}
+	in.apply(item)
+	if err := s.repo.Create(ctx, item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+// Get returns one of a user's widgets.
+func (s *service) Get(ctx context.Context, id, userID uuid.UUID) (*widget.Widget, error) {
+	return s.repo.GetByID(ctx, id, userID)
+}
+
+// List returns one page of a user's widgets and their total number.
+func (s *service) List(ctx context.Context, userID uuid.UUID, page, pageSize int) ([]*widget.Widget, int64, error) {
+	if page < 1 || pageSize < 1 {
+		return nil, 0, apperrors.ErrBadRequest.WithMessage("page and page_size must be positive")
+	}
+	if pageSize > MaxPageSize {
+		return nil, 0, errPageTooLarge
+	}
+
+	total, err := s.repo.CountByUserID(ctx, userID)
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err := s.repo.ListByUserID(ctx, userID, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// Update replaces what a caller sets on one of a user's widgets.
+func (s *service) Update(ctx context.Context, id, userID uuid.UUID, in Input) (*widget.Widget, error) {
+	item, err := s.repo.GetByID(ctx, id, userID)
+	if err != nil {
+		return nil, err
+	}
+	in.apply(item)
+	if err := s.repo.Update(ctx, item); err != nil {
+		return nil, err
+	}
+	return item, nil
+}
+
+// Delete deletes one of a user's widgets.
+func (s *service) Delete(ctx context.Context, id, userID uuid.UUID) error {
+	return s.repo.Delete(ctx, id, userID)
+}

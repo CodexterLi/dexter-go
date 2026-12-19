@@ -1,0 +1,102 @@
+# Single-host deployment - Worker
+# Listens for blockchain Payment events and processes them via gRPC calls to api.
+#
+# Note: the worker currently has a single role (blockchain Payment listener) and the
+# code has no WORKER_ROLE dispatch logic, so only one instance runs. If multiple roles
+# (trading/funds/payout) or a signing sidecar are introduced later, split containers
+# by role then; running multiple instances of the same listener would cause duplicate
+# event processing.
+
+name: dexter-worker
+
+services:
+  worker:
+    image: ${ECR_REGISTRY}/dexter/worker:${IMAGE_TAG:-latest}
+    container_name: dexter-worker
+    restart: unless-stopped
+    volumes:
+      - ./config.yaml:/app/config/config.yaml:ro
+    environment:
+      - TZ=Asia/Singapore
+    networks:
+      - dexter-network
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -x worker || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+# ─────────────────────────────────────────────────────────────────────────
+# Future multi-role reference (the current code does not support WORKER_ROLE; disabled for now)
+# Once the worker supports role-based dispatch, start multiple containers from the same
+# image, one per role; the trading role signs via the polymarket-signer sidecar over
+# loopback, so the private key never leaves the local network stack.
+# ─────────────────────────────────────────────────────────────────────────
+# x-worker-env: &worker-env
+#   TZ: Asia/Singapore
+#   API_SERVICE_GRPC: api:50051
+#
+# x-worker-common: &worker-common
+#   image: ${ECR_REGISTRY}/dexter/worker:${IMAGE_TAG:-latest}
+#   restart: unless-stopped
+#   volumes:
+#     - ./config.yaml:/app/config/config.yaml:ro
+#   networks:
+#     - dexter-network
+#   healthcheck:
+#     test: ["CMD-SHELL", "pgrep -x worker || exit 1"]
+#     interval: 30s
+#     timeout: 5s
+#     retries: 3
+#     start_period: 60s
+#
+# services:
+#   payment-worker:
+#     <<: *worker-common
+#     container_name: dexter-payment-worker
+#     environment:
+#       <<: *worker-env
+#       WORKER_ROLE: payment
+#
+#   trading-worker:
+#     <<: *worker-common
+#     container_name: dexter-trading-worker
+#     environment:
+#       <<: *worker-env
+#       WORKER_ROLE: trading
+#       # TRADING_SIGNER_URL: http://127.0.0.1:8787
+#
+#   # Polymarket signing sidecar: shares the network namespace with trading-worker and
+#   # listens only on 127.0.0.1:8787, so the plaintext private key never leaves the local
+#   # network stack (mirrors the ECS same-task sidecar model).
+#   polymarket-signer:
+#     image: ${ECR_REGISTRY}/dexter/polymarket-signer:${IMAGE_TAG:-latest}
+#     container_name: dexter-polymarket-signer
+#     restart: unless-stopped
+#     network_mode: "service:trading-worker"
+#     depends_on:
+#       - trading-worker
+#     environment:
+#       TZ: Asia/Singapore
+#       SIGNER_HOST: 127.0.0.1
+#       SIGNER_PORT: "8787"
+#
+#   funds-worker:
+#     <<: *worker-common
+#     container_name: dexter-funds-worker
+#     environment:
+#       <<: *worker-env
+#       WORKER_ROLE: funds
+#
+#   payout-worker:
+#     <<: *worker-common
+#     container_name: dexter-payout-worker
+#     environment:
+#       <<: *worker-env
+#       WORKER_ROLE: payout
+
+networks:
+  dexter-network:
+    name: dexter-network
+    external: true  # use the existing network (created by traefik)

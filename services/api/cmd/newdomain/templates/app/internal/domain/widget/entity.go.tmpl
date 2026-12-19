@@ -1,0 +1,18 @@
+// Package widget holds the domain model of widgets.
+package widget
+
+import (
+	"database/sql"
+	"time"
+	"uuid"
+)
+
+// Widget is a widget owned by a user. Its fields follow the columns of the
+// widgets table.
+type Widget struct {
+	ID     uuid.UUID // primary key (UUIDv7, assigned by the repository on create)
+	UserID uuid.UUID // owning user
+	{{entity_fields}}
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}

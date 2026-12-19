@@ -1,0 +1,137 @@
+package handler
+
+import (
+	"dexter/pkg/core/validator"
+	"dexter/pkg/http/response"
+	widgetApp "dexter/services/api/internal/application/widget"
+	commonDTO "dexter/services/api/internal/transport/http/dto/common"
+	widgetDTO "dexter/services/api/internal/transport/http/dto/widget"
+
+	"github.com/gin-gonic/gin"
+)
+
+// WidgetHandler handles widget HTTP requests. Every route acts for the
+// signed-in user, on their own widgets.
+type WidgetHandler struct {
+	widgetService widgetApp.Service
+}
+
+// NewWidgetHandler creates a WidgetHandler instance.
+func NewWidgetHandler(widgetService widgetApp.Service) *WidgetHandler {
+	return &WidgetHandler{widgetService: widgetService}
+}
+
+// Create creates a widget.
+func (h *WidgetHandler) Create(c *gin.Context) {
+	var req widgetDTO.CreateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, validator.FormatValidationError(err))
+		return
+	}
+
+	userID, ok := currentUserID(c)
+	if !ok {
+		return
+	}
+
+	item, err := h.widgetService.Create(c.Request.Context(), userID, req.Input())
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.Created(c, widgetDTO.ToResponse(item))
+}
+
+// List returns one page of the current user's widgets.
+func (h *WidgetHandler) List(c *gin.Context) {
+	var page commonDTO.PageRequest
+	if err := c.ShouldBindQuery(&page); err != nil {
+		response.BadRequest(c, validator.FormatValidationError(err))
+		return
+	}
+	page.DefaultPage()
+
+	userID, ok := currentUserID(c)
+	if !ok {
+		return
+	}
+
+	items, total, err := h.widgetService.List(c.Request.Context(), userID, page.Page, page.PageSize)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.OK(c, commonDTO.NewPageResponse(widgetDTO.ToResponses(items), total, page.Page, page.PageSize))
+}
+
+// Get returns one of the current user's widgets.
+func (h *WidgetHandler) Get(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		return
+	}
+
+	var param commonDTO.IDParam
+	if err := c.ShouldBindUri(&param); err != nil {
+		response.BadRequest(c, "invalid widget id")
+		return
+	}
+
+	item, err := h.widgetService.Get(c.Request.Context(), param.ID, userID)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.OK(c, widgetDTO.ToResponse(item))
+}
+
+// Update changes one of the current user's widgets.
+func (h *WidgetHandler) Update(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		return
+	}
+
+	var param commonDTO.IDParam
+	if err := c.ShouldBindUri(&param); err != nil {
+		response.BadRequest(c, "invalid widget id")
+		return
+	}
+	var req widgetDTO.UpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, validator.FormatValidationError(err))
+		return
+	}
+
+	item, err := h.widgetService.Update(c.Request.Context(), param.ID, userID, req.Input())
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.OK(c, widgetDTO.ToResponse(item))
+}
+
+// Delete deletes one of the current user's widgets.
+func (h *WidgetHandler) Delete(c *gin.Context) {
+	userID, ok := currentUserID(c)
+	if !ok {
+		return
+	}
+
+	var param commonDTO.IDParam
+	if err := c.ShouldBindUri(&param); err != nil {
+		response.BadRequest(c, "invalid widget id")
+		return
+	}
+
+	if err := h.widgetService.Delete(c.Request.Context(), param.ID, userID); err != nil {
+		_ = c.Error(err)
+		return
+	}
+
+	response.NoContent(c)
+}

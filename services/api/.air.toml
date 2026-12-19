@@ -1,0 +1,36 @@
+# Air hot-reload config - api
+# Docs: https://github.com/air-verse/air
+
+root = "."
+tmp_dir = "tmp"
+
+[build]
+# Build command
+cmd = "go build -o ./tmp/api ./cmd/server"
+# Binary path
+bin = "./tmp/api"
+# Runtime arguments
+args_bin = ["-config", "config/config.yaml"]
+# File extensions to watch
+include_ext = ["go", "yaml", "yml"]
+# Directories to exclude
+exclude_dir = ["tmp", "vendor", "docs"]
+# Files to exclude
+exclude_file = []
+# Restart delay (milliseconds)
+delay = 1000
+
+[log]
+# Show log timestamps
+time = false
+
+[color]
+# Custom colors
+main = "magenta"
+watcher = "cyan"
+build = "yellow"
+runner = "green"
+
+[misc]
+# Clean tmp dir on exit
+clean_on_exit = true

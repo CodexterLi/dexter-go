@@ -1,0 +1,84 @@
+# Traefik dynamic configuration - single-host deployment
+# All services live on the same Docker network
+
+http:
+  # ==================== Routing rules ====================
+  routers:
+    # API
+    api:
+      rule: "Host(`api.example.com`)"  # TODO: replace with the real domain
+      service: api
+      entryPoints:
+        - websecure
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - cors
+        - security-headers
+        - rate-limit
+
+  # ==================== Backend services ====================
+  services:
+    # API - local Docker network
+    api:
+      loadBalancer:
+        servers:
+          - url: "http://api:8080"
+        healthCheck:
+          path: /health
+          interval: 30s
+          timeout: 5s
+
+  # ==================== Middlewares ====================
+  middlewares:
+    # Security headers
+    security-headers:
+      headers:
+        frameDeny: true
+        contentTypeNosniff: true
+        browserXssFilter: true
+        referrerPolicy: "strict-origin-when-cross-origin"
+
+    # CORS
+    cors:
+      headers:
+        accessControlAllowMethods:
+          - "GET"
+          - "POST"
+          - "PUT"
+          - "DELETE"
+          - "OPTIONS"
+        accessControlAllowHeaders:
+          - "Origin"
+          - "Content-Type"
+          - "Accept"
+          - "Authorization"
+          - "X-Request-ID"
+          - "X-User-Address"
+        # Let cross-origin scripts read the request ID the api service sets on every response
+        accessControlExposeHeaders:
+          - "X-Request-ID"
+        accessControlAllowOriginList:
+          - "https://example.com"  # TODO: the real site origin (keep in sync with deploy/api/config.yaml)
+          - "http://localhost:3000"
+        accessControlAllowCredentials: true
+        accessControlMaxAge: 86400
+
+    # Rate limiting
+    rate-limit:
+      rateLimit:
+        average: 100
+        burst: 200
+        period: 1s
+
+# TLS configuration
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true
+      cipherSuites:
+        - TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
+        - TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+        - TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384

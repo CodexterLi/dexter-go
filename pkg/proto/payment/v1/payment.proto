@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package payment.v1;
+
+option go_package = "dexter/pkg/proto/payment/v1;paymentv1";
+
+// PaymentService handles payment events.
+// The worker calls this service to notify the api of payment events.
+service PaymentService {
+  // NotifyPayment notifies the api of a payment event.
+  rpc NotifyPayment(NotifyPaymentRequest) returns (NotifyPaymentResponse);
+}
+
+// NotifyPaymentRequest is a payment notification request.
+message NotifyPaymentRequest {
+  // Order ID
+  string order_id = 1;
+  // User wallet address
+  string user_address = 2;
+  // Payment amount (wei, as a string)
+  string amount = 3;
+  // Blockchain timestamp
+  int64 timestamp = 4;
+  // Transaction hash
+  string tx_hash = 5;
+  // Block number
+  uint64 block_number = 6;
+}
+
+// NotifyPaymentResponse is a payment notification response.
+message NotifyPaymentResponse {
+  // Whether processing succeeded
+  bool success = 1;
+  // Error message (if any)
+  string message = 2;
+}
+

@@ -1,0 +1,23 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    schema:
+      - "migrations/*.sql"
+    queries:
+      - "services/api/internal/infrastructure/persistence/sqlc/queries/*.sql"
+    gen:
+      go:
+        package: "db"
+        out: "services/api/internal/infrastructure/persistence/sqlc/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_interface: true
+        emit_empty_slices: true
+        emit_sql_as_comment: true
+        omit_unused_structs: true
+        overrides:
+          # Map PostgreSQL uuid to the standard library uuid.UUID (Go 1.27+).
+          - db_type: "uuid"
+            go_type:
+              import: "uuid"
+              type: "UUID"

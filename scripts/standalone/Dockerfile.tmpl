@@ -1,0 +1,31 @@
+# Build from this directory: docker build -t {{name}} .
+
+# Build stage
+FROM golang:1.27-alpine AS builder
+
+WORKDIR /build
+
+# The service is a module of its own, whatever workspace surrounds it.
+ENV GOWORK=off
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -o {{name}} ./cmd/server/
+
+# Runtime stage
+FROM alpine:3.24
+
+WORKDIR /app
+
+RUN apk --no-cache add ca-certificates tzdata
+
+COPY --from=builder /build/{{name}} .
+
+# The configuration file is mounted at run time.
+RUN mkdir -p ./config
+
+EXPOSE 8080
+
+CMD ["./{{name}}", "-config", "config/config.yaml"]

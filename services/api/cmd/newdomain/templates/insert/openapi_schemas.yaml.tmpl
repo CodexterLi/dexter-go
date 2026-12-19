@@ -1,0 +1,27 @@
+CreateWidgetRequest:
+  type: object
+{{request_required}}
+  properties:
+{{request_properties}}
+
+UpdateWidgetRequest:
+  type: object
+{{request_required}}
+  properties:
+{{request_properties}}
+
+WidgetResponse:
+  type: object
+  required: [id, {{response_required}}created_at, updated_at]
+  properties:
+    id:
+      type: string
+      format: uuid
+{{response_properties}}
+    created_at:
+      type: string
+      format: date-time
+    updated_at:
+      type: string
+      format: date-time
+

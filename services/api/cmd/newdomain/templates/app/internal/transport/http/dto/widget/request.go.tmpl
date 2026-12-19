@@ -1,0 +1,28 @@
+package widget
+
+import (
+	"database/sql"
+	"time"
+
+	widgetApp "dexter/services/api/internal/application/widget"
+)
+
+// CreateRequest is the request for creating a widget.
+type CreateRequest struct {
+	{{request_fields}}
+}
+
+// UpdateRequest is the request for changing a widget. PUT replaces every field
+// a client sets, so it has the fields of CreateRequest; give it a struct of
+// its own when the two start to differ.
+type UpdateRequest CreateRequest
+
+// Input returns what the request asks to store.
+func (r *CreateRequest) Input() widgetApp.Input {
+	{{input_body}}
+}
+
+// Input returns what the request asks to store.
+func (r *UpdateRequest) Input() widgetApp.Input {
+	return (*CreateRequest)(r).Input()
+}

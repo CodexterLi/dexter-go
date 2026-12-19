@@ -1,0 +1,56 @@
+# {{name}}
+
+TODO：一句话说明这个服务做什么。
+
+一个自成一体的 Go 服务（模块 `{{module}}`）：分层、手写组装、配置、日志、统一的响应与错误格式、健康检查。规则见 [`AGENTS.md`](AGENTS.md)。
+
+## 运行
+
+```bash
+make dev    # 热重载，需要 ~/go/bin/air
+```
+
+```bash
+make run    # 直接启动
+```
+
+```bash
+curl http://localhost:8080/health
+```
+
+配置在 `config/config.yaml`，每一项都可以用环境变量覆盖（`server.port` → `SERVER_PORT`）。密码和密钥不要写进提交的配置。
+
+所在仓库有 `go.work` 而没有把这个服务列进去时，Go 命令前加 `GOWORK=off`，或者在仓库根目录 `go work use` 这个目录。
+
+## 测试
+
+```bash
+make test
+```
+
+## 镜像
+
+```bash
+docker build -t {{name}} .
+```
+
+构建上下文就是这个目录。配置文件在运行时挂到 `/app/config/config.yaml`。
+
+## 结构
+
+```text
+cmd/server/        入口
+internal/          分层：transport → application → domain，infrastructure 实现 domain 的接口，bootstrap 组装
+pkg/               从 dexter-go 脚手架带来的共享基础包
+config/            配置
+```
+
+## 需要更多基础包时
+
+`pkg/` 现在带的是骨架用到的那几个。数据库与事务、JWT 验签、gRPC、可观测性这些基础包在 dexter-go 脚手架里，用到时在**脚手架的目录**里运行：
+
+```bash
+make standalone-package DIR=<这个服务的目录> WITH="infra/database"
+```
+
+它把指定的包连同它们依赖的包拷进 `pkg/`，改好 import，并确认服务仍然能编译、测试通过。之后在 `internal/bootstrap/assemble.go` 里构造并传下去，在健康检查那里加探针，在 `App.Shutdown` 里关闭。

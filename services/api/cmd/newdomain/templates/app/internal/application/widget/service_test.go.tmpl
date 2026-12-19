@@ -1,0 +1,230 @@
+package widget
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+	"uuid"
+
+	apperrors "dexter/pkg/core/errors"
+	"dexter/services/api/internal/domain/widget"
+)
+
+// sampleInput returns an input with made-up values, different for every n.
+func sampleInput(n int) Input {
+	return Input{
+		{{sample_fields}}
+	}
+}
+
+// inputOf returns what a caller set on a widget.
+func inputOf(item *widget.Widget) Input {
+	return Input{
+		{{input_of_fields}}
+	}
+}
+
+// fakeRepository is an in-memory widget.Repository that keeps widgets in the
+// order they were created.
+type fakeRepository struct {
+	items []*widget.Widget
+	err   error // returned by every call when set, to simulate an unreachable database
+}
+
+func (r *fakeRepository) Create(_ context.Context, item *widget.Widget) error {
+	if r.err != nil {
+		return r.err
+	}
+	item.ID = uuid.NewV7()
+	stored := *item
+	r.items = append(r.items, &stored)
+	return nil
+}
+
+func (r *fakeRepository) find(id, userID uuid.UUID) int {
+	return slices.IndexFunc(r.items, func(item *widget.Widget) bool { return item.ID == id && item.UserID == userID })
+}
+
+func (r *fakeRepository) GetByID(_ context.Context, id, userID uuid.UUID) (*widget.Widget, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	at := r.find(id, userID)
+	if at < 0 {
+		return nil, widget.ErrNotFound
+	}
+	found := *r.items[at]
+	return &found, nil
+}
+
+func (r *fakeRepository) owned(userID uuid.UUID) []*widget.Widget {
+	var owned []*widget.Widget
+	for _, item := range slices.Backward(r.items) { // newest first
+		if item.UserID == userID {
+			owned = append(owned, item)
+		}
+	}
+	return owned
+}
+
+func (r *fakeRepository) ListByUserID(_ context.Context, userID uuid.UUID, limit, offset int) ([]*widget.Widget, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
+	owned := r.owned(userID)
+	from := min(offset, len(owned))
+	return owned[from:min(from+limit, len(owned))], nil
+}
+
+func (r *fakeRepository) CountByUserID(_ context.Context, userID uuid.UUID) (int64, error) {
+	return int64(len(r.owned(userID))), r.err
+}
+
+func (r *fakeRepository) Update(_ context.Context, item *widget.Widget) error {
+	if r.err != nil {
+		return r.err
+	}
+	at := r.find(item.ID, item.UserID)
+	if at < 0 {
+		return widget.ErrNotFound
+	}
+	stored := *item
+	r.items[at] = &stored
+	return nil
+}
+
+func (r *fakeRepository) Delete(_ context.Context, id, userID uuid.UUID) error {
+	if r.err != nil {
+		return r.err
+	}
+	at := r.find(id, userID)
+	if at < 0 {
+		return widget.ErrNotFound
+	}
+	r.items = slices.Delete(r.items, at, at+1)
+	return nil
+}
+
+func TestService_Create(t *testing.T) {
+	repo := &fakeRepository{}
+	owner := uuid.NewV7()
+
+	created, err := NewService(repo).Create(t.Context(), owner, sampleInput(1))
+
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	if created.ID == uuid.Nil() || created.UserID != owner {
+		t.Errorf("Create() = %+v, want a widget of %s with an ID", created, owner)
+	}
+	if got := inputOf(created); got != sampleInput(1) {
+		t.Errorf("Create() stored %+v, want %+v", got, sampleInput(1))
+	}
+	if len(repo.items) != 1 {
+		t.Errorf("stored %d widgets, want 1", len(repo.items))
+	}
+}
+
+// A user reaches their own widgets and nobody else's.
+func TestService_OnlyTheOwner(t *testing.T) {
+	svc := NewService(&fakeRepository{})
+	owner, other := uuid.NewV7(), uuid.NewV7()
+	created, err := svc.Create(t.Context(), owner, sampleInput(1))
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	if _, err := svc.Get(t.Context(), created.ID, other); !errors.Is(err, widget.ErrNotFound) {
+		t.Errorf("Get() by another user error = %v, want %v", err, widget.ErrNotFound)
+	}
+	if _, err := svc.Update(t.Context(), created.ID, other, sampleInput(2)); !errors.Is(err, widget.ErrNotFound) {
+		t.Errorf("Update() by another user error = %v, want %v", err, widget.ErrNotFound)
+	}
+	if err := svc.Delete(t.Context(), created.ID, other); !errors.Is(err, widget.ErrNotFound) {
+		t.Errorf("Delete() by another user error = %v, want %v", err, widget.ErrNotFound)
+	}
+
+	updated, err := svc.Update(t.Context(), created.ID, owner, sampleInput(2))
+	if err != nil || inputOf(updated) != sampleInput(2) {
+		t.Fatalf("Update() by the owner = %+v, %v, want %+v", updated, err, sampleInput(2))
+	}
+	if got, err := svc.Get(t.Context(), created.ID, owner); err != nil || inputOf(got) != sampleInput(2) {
+		t.Errorf("Get() = %+v, %v, want the updated widget", got, err)
+	}
+	if err := svc.Delete(t.Context(), created.ID, owner); err != nil {
+		t.Fatalf("Delete() by the owner error = %v", err)
+	}
+}
+
+func TestService_List(t *testing.T) {
+	svc := NewService(&fakeRepository{})
+	owner := uuid.NewV7()
+	ids := make([]uuid.UUID, 0, 3)
+	for n := range 3 {
+		created, err := svc.Create(t.Context(), owner, sampleInput(n+1))
+		if err != nil {
+			t.Fatalf("Create() error = %v", err)
+		}
+		ids = append(ids, created.ID)
+	}
+	first, second, third := ids[0], ids[1], ids[2]
+	if _, err := svc.Create(t.Context(), uuid.NewV7(), sampleInput(4)); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+
+	tests := []struct {
+		name           string
+		page, pageSize int
+		want           []uuid.UUID
+		wantErr        error
+	}{
+		{name: "the first page holds the newest", page: 1, pageSize: 2, want: []uuid.UUID{third, second}},
+		{name: "the last page holds what is left", page: 2, pageSize: 2, want: []uuid.UUID{first}},
+		{name: "past the end is empty", page: 3, pageSize: 2, want: []uuid.UUID{}},
+		{name: "the largest page allowed", page: 1, pageSize: MaxPageSize, want: []uuid.UUID{third, second, first}},
+		{name: "a larger page is refused", page: 1, pageSize: MaxPageSize + 1, wantErr: apperrors.ErrBadRequest},
+		{name: "pages start at 1", page: 0, pageSize: 2, wantErr: apperrors.ErrBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			items, total, err := svc.List(t.Context(), owner, tt.page, tt.pageSize)
+
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("List() error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr != nil {
+				return
+			}
+			got := make([]uuid.UUID, 0, len(items))
+			for _, item := range items {
+				got = append(got, item.ID)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("List() = %v, want %v", got, tt.want)
+			}
+			// The total counts the user's widgets, whatever the page.
+			if total != 3 {
+				t.Errorf("total = %d, want 3", total)
+			}
+		})
+	}
+}
+
+// A storage failure reaches the caller as it is: it must not be mistaken for a
+// widget that does not exist.
+func TestService_StorageFailureIsNotNotFound(t *testing.T) {
+	failure := errors.New("pgx: connection refused")
+	svc := NewService(&fakeRepository{err: failure})
+
+	if _, err := svc.Get(t.Context(), uuid.NewV7(), uuid.NewV7()); !errors.Is(err, failure) {
+		t.Errorf("Get() error = %v, want the storage failure", err)
+	}
+	if _, _, err := svc.List(t.Context(), uuid.NewV7(), 1, 10); !errors.Is(err, failure) {
+		t.Errorf("List() error = %v, want the storage failure", err)
+	}
+}

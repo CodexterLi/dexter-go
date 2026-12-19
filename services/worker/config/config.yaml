@@ -1,0 +1,35 @@
+# Worker configuration file
+# Every key in this file can be overridden by an environment variable named after
+# its upper-cased path, e.g. GRPC_API_SERVICE_ADDR, BLOCKCHAIN_WS_URL, LOG_LEVEL.
+
+log:
+  level: "debug"
+  format: "console"
+
+# Blockchain listener configuration
+blockchain:
+  ws_url: ""                      # WebSocket RPC URL (e.g. wss://mainnet.infura.io/ws/v3/xxx)
+  rpc_url: ""                     # HTTP RPC URL (e.g. https://mainnet.infura.io/v3/xxx)
+  payment_contract_address: ""    # contract address to listen on
+  from_block: 0                   # block number to start listening from (0 means latest)
+  health_check_interval: 1m       # health check interval
+
+# gRPC client configuration
+grpc:
+  api_service_addr: "localhost:50051"  # api gRPC address
+  timeout: 5s
+  auth_token: ""  # the api service's grpc.auth_token (env: GRPC_AUTH_TOKEN)
+  tls:
+    enabled: false     # set to true when the api service's gRPC server uses TLS
+    ca_file: ""        # CA that signed the api certificate (default: the system roots)
+    server_name: ""    # name expected in the api certificate, when it differs from the address above
+    cert_file: ""      # this worker's certificate and key, when the api service requires one (mutual TLS)
+    key_file: ""
+
+telemetry:
+  # OpenTelemetry. Trace IDs are generated, propagated (W3C traceparent) and logged either way;
+  # this switch decides whether spans and metrics are sent to a collector over OTLP/HTTP.
+  enabled: false                      # true with an empty or malformed endpoint refuses to start
+  endpoint: "http://localhost:4318"   # OTLP/HTTP base URL of the collector (/v1/traces and /v1/metrics are appended)
+  service_name: ""                    # service.name of the telemetry; empty means the service's name (worker)
+  sample_ratio: 1.0                   # share of new traces recorded (0..1); a caller's sampling decision is kept
