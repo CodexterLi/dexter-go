@@ -201,7 +201,7 @@ func (uc *UseCase) FinishRegistration(
 	// 2. Verify the response: challenge, origin, relying party and attestation.
 	credential, err := uc.webAuthn.CreateCredential(owner, *ceremony, response)
 	if err != nil {
-		logger.Warn("Passkey registration rejected", zap.Stringer("user_id", userID), zap.Error(err))
+		logger.Ctx(ctx).Warn("Passkey registration rejected", zap.Stringer("user_id", userID), zap.Error(err))
 		return nil, errPasskeyRegistrationRejected
 	}
 
@@ -294,12 +294,12 @@ func (uc *UseCase) FinishSignIn(
 		return nil, nil, fmt.Errorf("failed to load passkey: %w", storeErr)
 	}
 	if err != nil {
-		logger.Warn("Passkey sign-in rejected", zap.Error(err))
+		logger.Ctx(ctx).Warn("Passkey sign-in rejected", zap.Error(err))
 		return nil, nil, errPasskeyRejected
 	}
 	// A signature counter that went backwards means two copies of the key exist.
 	if credential.Authenticator.CloneWarning {
-		logger.Warn("Passkey sign-in rejected: authenticator may be cloned",
+		logger.Ctx(ctx).Warn("Passkey sign-in rejected: authenticator may be cloned",
 			zap.Stringer("user_id", owner.ID), zap.Stringer("passkey_id", used.ID))
 		return nil, nil, errPasskeyRejected
 	}

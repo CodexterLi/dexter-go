@@ -8,12 +8,12 @@ import (
 
 // Response is the user response DTO.
 type Response struct {
-	ID            string     `json:"id"`                      // User ID (UUID)
-	WalletAddress string     `json:"wallet_address"`          // Wallet address
-	IsActive      bool       `json:"is_active"`               // Account status
-	CreatedAt     time.Time  `json:"created_at"`              // Creation time
-	UpdatedAt     time.Time  `json:"updated_at"`              // Last update time
-	LastLoginAt   *time.Time `json:"last_login_at,omitempty"` // Last login time
+	ID            string     `json:"id"`
+	WalletAddress string     `json:"wallet_address"`
+	IsActive      bool       `json:"is_active"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+	LastLoginAt   *time.Time `json:"last_login_at,omitempty"`
 }
 
 // ToResponse converts a User entity to a Response DTO.

@@ -77,7 +77,13 @@ func (r *fakeRepository) UpdateLastUsed(ctx context.Context, id uuid.UUID) error
 		<-ctx.Done()
 		return ctx.Err()
 	}
-	time.Sleep(r.lastUsedDelay)
+	if r.lastUsedDelay > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.lastUsedDelay):
+		}
+	}
 	if r.lastUsedErr != nil {
 		return r.lastUsedErr
 	}

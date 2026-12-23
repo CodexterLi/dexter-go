@@ -24,7 +24,7 @@ func (h *PaymentHandler) NotifyPayment(
 	ctx context.Context,
 	req *paymentv1.NotifyPaymentRequest,
 ) (*paymentv1.NotifyPaymentResponse, error) {
-	logger.Info(logger.BuildLogBox("gRPC Request: NotifyPayment", map[string]any{
+	logger.Ctx(ctx).Info(logger.BuildLogBox("gRPC Request: NotifyPayment", map[string]any{
 		"amount":       req.Amount,
 		"block_number": req.BlockNumber,
 		"order_id":     req.OrderId,
@@ -37,8 +37,7 @@ func (h *PaymentHandler) NotifyPayment(
 	// 2. Update the payment status
 	// 3. Trigger downstream workflows
 
-	// Simulate successful processing
-	logger.Info(logger.BuildLogBox("gRPC Response: NotifyPayment", map[string]any{
+	logger.Ctx(ctx).Info(logger.BuildLogBox("gRPC Response: NotifyPayment", map[string]any{
 		"order_id": req.OrderId,
 	}, logger.WithLogBoxStatus(true)))
 

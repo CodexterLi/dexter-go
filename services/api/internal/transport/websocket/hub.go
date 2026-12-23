@@ -3,6 +3,7 @@ package websocket
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 	"uuid"
@@ -30,8 +31,8 @@ func (h *Hub) Run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			logger.Info("WebSocket Hub shutting down...")
-			h.closeAllConnections()
+			logger.Ctx(ctx).Info("WebSocket Hub shutting down...")
+			h.closeAllConnections(ctx)
 			return
 
 		case client := <-h.Register:
@@ -42,13 +43,13 @@ func (h *Hub) Run(ctx context.Context) {
 					close(oldClient.Send)
 				})
 				closeConn(oldClient.Conn, websocket.StatusNormalClosure, "new connection")
-				logger.Info("Replaced old WebSocket connection",
+				logger.Ctx(ctx).Info("Replaced old WebSocket connection",
 					zap.Stringer("user_id", client.UserID),
 					zap.String("channel", oldClient.Channel))
 			}
 			h.clients[client.UserID] = client
 			h.mu.Unlock()
-			logger.Info("WebSocket client registered",
+			logger.Ctx(ctx).Info("WebSocket client registered",
 				zap.Stringer("user_id", client.UserID),
 				zap.String("channel", client.Channel),
 				zap.Int("total_clients", len(h.clients)))
@@ -61,19 +62,19 @@ func (h *Hub) Run(ctx context.Context) {
 				client.closeOnce.Do(func() {
 					close(client.Send)
 				})
-				logger.Info("WebSocket client unregistered",
+				logger.Ctx(ctx).Info("WebSocket client unregistered",
 					zap.Stringer("user_id", client.UserID),
 					zap.Int("total_clients", len(h.clients)))
 			}
 			h.mu.Unlock()
 
 		case cm := <-h.ChannelMessage:
-			h.sendToChannel(cm)
+			h.sendToChannel(ctx, cm)
 		}
 	}
 }
 
-func (h *Hub) sendToChannel(cm *ChannelMessage) {
+func (h *Hub) sendToChannel(ctx context.Context, cm *ChannelMessage) {
 	// Write lock: slow clients are evicted from the map below.
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -86,8 +87,8 @@ func (h *Hub) sendToChannel(cm *ChannelMessage) {
 	for _, client := range h.clients {
 		if everyone || client.Channel == cm.Channel {
 			select {
-			case client.Send <- h.marshalMessage(cm.Message):
-				logger.Debug("WebSocket message sent",
+			case client.Send <- h.marshalMessage(ctx, cm.Message):
+				logger.Ctx(ctx).Debug("WebSocket message sent",
 					zap.String("channel", cm.Channel),
 					zap.Stringer("user_id", client.UserID),
 					zap.String("type", cm.Message.Type))
@@ -98,13 +99,13 @@ func (h *Hub) sendToChannel(cm *ChannelMessage) {
 					close(client.Send)
 				})
 				delete(h.clients, client.UserID)
-				logger.Warn("Client buffer full, disconnected",
+				logger.Ctx(ctx).Warn("Client buffer full, disconnected",
 					zap.String("channel", cm.Channel))
 			}
 		}
 	}
 	if !sent {
-		logger.Debug("No client found for channel",
+		logger.Ctx(ctx).Debug("No client found for channel",
 			zap.String("channel", cm.Channel),
 			zap.String("type", cm.Message.Type))
 	}
@@ -157,9 +158,9 @@ func (h *Hub) BroadcastToAll(msgType string, data any) {
 
 	for _, client := range h.clients {
 		select {
-		case client.Send <- h.marshalMessage(message):
+		case client.Send <- h.marshalMessage(client.ctx, message):
 		default:
-			logger.Warn("Broadcast failed, client buffer full",
+			logger.Ctx(client.ctx).Warn("Broadcast failed, client buffer full",
 				zap.Stringer("user_id", client.UserID))
 		}
 	}
@@ -172,7 +173,7 @@ func (h *Hub) GetClientCount() int {
 	return len(h.clients)
 }
 
-func (h *Hub) closeAllConnections() {
+func (h *Hub) closeAllConnections(ctx context.Context) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -184,13 +185,13 @@ func (h *Hub) closeAllConnections() {
 		closeConn(client.Conn, websocket.StatusNormalClosure, "server shutdown")
 	}
 	h.clients = make(map[uuid.UUID]*Client)
-	logger.Info("All WebSocket connections closed")
+	logger.Ctx(ctx).Info("All WebSocket connections closed")
 }
 
-func (h *Hub) marshalMessage(message *Message) []byte {
+func (h *Hub) marshalMessage(ctx context.Context, message *Message) []byte {
 	data, err := json.Marshal(message)
 	if err != nil {
-		logger.Error("Failed to marshal message", zap.Error(err))
+		logger.Ctx(ctx).Error("Failed to marshal message", zap.Error(err))
 		return []byte{}
 	}
 	return data
@@ -217,10 +218,10 @@ func (c *Client) ReadPump() {
 			if err != nil {
 				closeStatus := websocket.CloseStatus(err)
 				if closeStatus == websocket.StatusNormalClosure || closeStatus == websocket.StatusGoingAway {
-					logger.Info("WebSocket client disconnected normally",
+					logger.Ctx(c.ctx).Info("WebSocket client disconnected normally",
 						zap.Stringer("user_id", c.UserID))
-				} else if c.ctx.Err() != context.Canceled {
-					logger.Debug("WebSocket read error",
+				} else if !errors.Is(c.ctx.Err(), context.Canceled) {
+					logger.Ctx(c.ctx).Debug("WebSocket read error",
 						zap.Error(err),
 						zap.Stringer("user_id", c.UserID))
 				}
@@ -253,7 +254,7 @@ func (c *Client) WritePump() {
 			cancel()
 
 			if err != nil {
-				logger.Error("Failed to write message",
+				logger.Ctx(c.ctx).Error("Failed to write message",
 					zap.Error(err),
 					zap.Stringer("user_id", c.UserID))
 				return
@@ -265,7 +266,7 @@ func (c *Client) WritePump() {
 			cancel()
 
 			if err != nil {
-				logger.Debug("Failed to send ping",
+				logger.Ctx(c.ctx).Debug("Failed to send ping",
 					zap.Error(err),
 					zap.Stringer("user_id", c.UserID))
 				return

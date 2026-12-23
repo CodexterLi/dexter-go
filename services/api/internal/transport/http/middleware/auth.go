@@ -79,16 +79,3 @@ func authFailureMessage(err error) (string, bool) {
 	}
 	return "", false
 }
-
-// RequireSuperuser is a middleware that requires superuser permission.
-func RequireSuperuser() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		isSuperuser, exists := c.Get(constants.ContextKeyIsSuperuser)
-		if !exists || !isSuperuser.(bool) {
-			response.Forbidden(c, "superuser permission required")
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
-}

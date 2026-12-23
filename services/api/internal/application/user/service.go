@@ -60,7 +60,7 @@ func (s *service) GetByID(ctx context.Context, id uuid.UUID) (*user.User, error)
 
 	// 2. Cache miss: query the database.
 	if !errors.Is(err, redis.Nil) {
-		logger.Debug("Redis get error", zap.Error(err))
+		logger.Ctx(ctx).Debug("Redis get error", zap.Error(err))
 	}
 
 	u, err := s.userRepo.GetByID(ctx, id)
@@ -71,7 +71,7 @@ func (s *service) GetByID(ctx context.Context, id uuid.UUID) (*user.User, error)
 	// 3. Backfill the cache asynchronously so the response is not blocked.
 	go func() {
 		if err := s.redis.SetJSON(context.Background(), cacheKey, u, user.CacheTTLUser); err != nil {
-			logger.Debug("Failed to cache user", zap.Error(err))
+			logger.Ctx(ctx).Debug("Failed to cache user", zap.Error(err))
 		}
 	}()
 

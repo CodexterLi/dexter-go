@@ -4,7 +4,6 @@ package constants
 const (
 	ContextKeyUserID        = "user_id"
 	ContextKeyWalletAddress = "wallet_address"
-	ContextKeyIsSuperuser   = "is_superuser"
 )
 
 // Auth headers and cookies

@@ -141,7 +141,7 @@ lint:
 	@echo "🔍 Linting code..."
 	@for mod in $(MODULE_DIRS); do \
 		echo "  → $$mod"; \
-		(cd $$mod && ~/go/bin/golangci-lint run ./...); \
+		(cd $$mod && ~/go/bin/golangci-lint fmt --diff ./... && ~/go/bin/golangci-lint run ./...) || exit 1; \
 	done
 	@$(MAKE) --no-print-directory docs-check
 	@$(MAKE) --no-print-directory check-new-project  # scaffold-only

@@ -11,7 +11,7 @@ blockchain:
   ws_url: ""                      # WebSocket RPC URL (e.g. wss://mainnet.infura.io/ws/v3/xxx)
   rpc_url: ""                     # HTTP RPC URL (e.g. https://mainnet.infura.io/v3/xxx)
   payment_contract_address: ""    # contract address to listen on
-  from_block: 0                   # block number to start listening from (0 means latest)
+  from_block: 0                   # last processed block; scanning starts from from_block + 1 (0 means latest)
   health_check_interval: 1m       # health check interval
 
 # gRPC client configuration

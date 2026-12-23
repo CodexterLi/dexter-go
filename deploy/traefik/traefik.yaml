@@ -5,6 +5,8 @@ api:
   dashboard: true
   insecure: false
 
+ping: {}  # enables the endpoint used by `traefik healthcheck`
+
 log:
   level: INFO
   format: json

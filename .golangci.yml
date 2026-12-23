@@ -1,5 +1,103 @@
 version: "2"
 
+linters:
+  enable:
+    - depguard
+    - errorlint
+    - forbidigo
+    - gochecknoinits
+    - nakedret
+  settings:
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    nakedret:
+      max-func-lines: 0
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^gin\.H$'
+          pkg: '^github\.com/gin-gonic/gin$'
+          msg: "use typed response structs instead of gin.H"
+        - pattern: '^gin\.Context\.(JSON|IndentedJSON|PureJSON|AbortWithStatusJSON)$'
+          pkg: '^github\.com/gin-gonic/gin$'
+          msg: "use pkg/http/response helpers instead of calling Gin JSON methods directly"
+        - pattern: '^jwt\.(Parse|ParseWithClaims|New|NewWithClaims)$'
+          pkg: '^github\.com/golang-jwt/jwt/v5$'
+          msg: "sign and verify tokens only through pkg/auth/jwt"
+        - pattern: '^grpc\.NewServer$'
+          pkg: '^google\.golang\.org/grpc$'
+          msg: "build gRPC servers via transport/grpc and pkg/grpc/grpcutil.ServerOptions"
+        - pattern: '^insecure\.NewCredentials$'
+          pkg: '^google\.golang\.org/grpc/credentials/insecure$'
+          msg: "configure gRPC transport credentials only through pkg/grpc/grpcutil"
+        - pattern: '^logger\.(Debug|Info|Warn|Error)$'
+          pkg: '^dexter/pkg/core/logger$'
+          msg: "use logger.Ctx(ctx) in application and transport code"
+    depguard:
+      rules:
+        domain-layer:
+          files:
+            - "**/internal/domain/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "dexter/services/api/internal/application"
+              desc: "domain must not depend on application"
+            - pkg: "dexter/services/api/internal/transport"
+              desc: "domain must not depend on transport"
+            - pkg: "dexter/services/api/internal/infrastructure"
+              desc: "domain must not depend on infrastructure"
+        application-layer:
+          files:
+            - "**/internal/application/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "dexter/services/api/internal/transport"
+              desc: "application must not depend on transport"
+            - pkg: "dexter/services/api/internal/infrastructure"
+              desc: "application must not depend on infrastructure"
+        transport-layer:
+          files:
+            - "**/internal/transport/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "dexter/services/api/internal/infrastructure"
+              desc: "transport must not depend on infrastructure"
+        sqlc-boundary:
+          files:
+            - "$all"
+            - "!**/internal/infrastructure/persistence/postgres/**"
+            - "!**/internal/infrastructure/persistence/sqlc/**"
+          deny:
+            - pkg: "dexter/services/api/internal/infrastructure/persistence/sqlc/db"
+              desc: "only postgres repositories may depend on sqlc/db"
+  exclusions:
+    rules:
+      - path: _test\.go$
+        linters:
+          - forbidigo
+      - path: (^|/)pkg/http/response/
+        linters:
+          - forbidigo
+        text: "pkg/http/response helpers"
+      - path: (^|/)pkg/auth/jwt/
+        linters:
+          - forbidigo
+        text: "pkg/auth/jwt"
+      - path: (^|/)pkg/grpc/grpcutil/
+        linters:
+          - forbidigo
+        text: "pkg/grpc/grpcutil"
+      - path: (^|/)internal/transport/grpc/server\.go$
+        linters:
+          - forbidigo
+        text: "build gRPC servers"
+      - path-except: (^|/)internal/(application|transport)/
+        linters:
+          - forbidigo
+        text: "use logger\\.Ctx\\(ctx\\)"
+
 formatters:
   enable:
     - gci

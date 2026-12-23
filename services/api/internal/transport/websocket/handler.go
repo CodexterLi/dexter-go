@@ -37,7 +37,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 		OriginPatterns:  []string{"*"},
 	})
 	if err != nil {
-		logger.Error("Failed to upgrade WebSocket", zap.Error(err))
+		logger.Ctx(r.Context()).Error("Failed to upgrade WebSocket", zap.Error(err))
 		return
 	}
 
@@ -58,7 +58,7 @@ func (h *Handler) HandleConnection(w http.ResponseWriter, r *http.Request) {
 
 	h.hub.Register <- client
 
-	logger.Info("WebSocket connected",
+	logger.Ctx(r.Context()).Info("WebSocket connected",
 		zap.Stringer("user_id", userID),
 		zap.String("channel", client.Channel))
 

@@ -267,7 +267,7 @@ func (uc *UseCase) Decide(ctx context.Context, requestID string, userID uuid.UUI
 	if err := uc.put(ctx, oauthDomain.ChallengeCode, code, request, oauthDomain.CodeTTL); err != nil {
 		return "", err
 	}
-	logger.Info("OAuth client authorized",
+	logger.Ctx(ctx).Info("OAuth client authorized",
 		zap.String("user_id", request.UserID), zap.String("client_id", request.ClientID))
 	return uc.redirectURL(request, url.Values{"code": {code}}), nil
 }

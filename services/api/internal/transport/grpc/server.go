@@ -40,7 +40,7 @@ func (s *Server) Start() error {
 		return fmt.Errorf("failed to listen: %w", err)
 	}
 
-	logger.Info("gRPC server starting", zap.String("address", s.address))
+	logger.Info("gRPC server starting", zap.String("address", s.address)) //nolint:forbidigo // server lifecycle, no request context
 
 	if err := s.server.Serve(lis); err != nil {
 		return fmt.Errorf("failed to serve: %w", err)
@@ -51,7 +51,7 @@ func (s *Server) Start() error {
 
 // Stop gracefully stops the gRPC server.
 func (s *Server) Stop() {
-	logger.Info("Stopping gRPC server...")
+	logger.Info("Stopping gRPC server...") //nolint:forbidigo // server lifecycle, no request context
 	s.server.GracefulStop()
-	logger.Info("gRPC server stopped")
+	logger.Info("gRPC server stopped") //nolint:forbidigo // server lifecycle, no request context
 }

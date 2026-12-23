@@ -8,8 +8,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// ============ Redis Stream client implementation ============
-
 // redisStreamClient is the Redis Stream client implementation.
 type redisStreamClient struct {
 	client *redis.Client
@@ -24,8 +22,6 @@ func NewClient(client *redis.Client) StreamClient {
 func NewPublisher(client *redis.Client) Publisher {
 	return &redisStreamClient{client: client}
 }
-
-// ============ Publisher interface implementation ============
 
 // Publish publishes a message to the given stream.
 func (c *redisStreamClient) Publish(ctx context.Context, stream string, values map[string]any) (string, error) {
@@ -63,8 +59,6 @@ func (c *redisStreamClient) PublishWithOptions(ctx context.Context, stream strin
 func (c *redisStreamClient) Close() error {
 	return nil
 }
-
-// ============ StreamClient interface implementation ============
 
 // CreateConsumerGroup creates a consumer group that consumes from the beginning.
 func (c *redisStreamClient) CreateConsumerGroup(ctx context.Context, stream, group string) error {

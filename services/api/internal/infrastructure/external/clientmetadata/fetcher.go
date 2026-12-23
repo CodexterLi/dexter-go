@@ -67,7 +67,7 @@ func newFetcher(client *http.Client) *Fetcher {
 func (f *Fetcher) fetch(ctx context.Context, documentURL string) ([]byte, time.Duration, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, documentURL, http.NoBody)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %v", errDocumentRejected, err)
+		return nil, 0, fmt.Errorf("%w: %w", errDocumentRejected, err)
 	}
 	request.Header.Set("Accept", "application/json")
 
@@ -76,7 +76,7 @@ func (f *Fetcher) fetch(ctx context.Context, documentURL string) ([]byte, time.D
 		if errors.Is(err, errAddressRefused) {
 			return nil, 0, errAddressRefused
 		}
-		return nil, 0, fmt.Errorf("%w: %v", oauth.ErrClientUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %w", oauth.ErrClientUnavailable, err)
 	}
 	defer func() { _ = response.Body.Close() }()
 
@@ -90,7 +90,7 @@ func (f *Fetcher) fetch(ctx context.Context, documentURL string) ([]byte, time.D
 
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxDocumentBytes+1))
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %v", oauth.ErrClientUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %w", oauth.ErrClientUnavailable, err)
 	}
 	if len(body) > maxDocumentBytes {
 		return nil, 0, fmt.Errorf("%w: larger than %d bytes", errDocumentRejected, maxDocumentBytes)

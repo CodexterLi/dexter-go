@@ -2,8 +2,8 @@ package common
 
 // PageRequest is the pagination request.
 type PageRequest struct {
-	Page     int `form:"page" binding:"omitempty,min=1"`      // Page number, starting from 1
-	PageSize int `form:"page_size" binding:"omitempty,min=1"` // Items per page
+	Page     int `form:"page" binding:"omitempty,min=1"`
+	PageSize int `form:"page_size" binding:"omitempty,min=1"`
 }
 
 // DefaultPage applies default pagination parameters.
@@ -23,10 +23,10 @@ func (p *PageRequest) Offset() int {
 
 // PageResponse is the paginated response.
 type PageResponse[T any] struct {
-	List     []T   `json:"list"`      // Data list
-	Total    int64 `json:"total"`     // Total count
-	Page     int   `json:"page"`      // Current page
-	PageSize int   `json:"page_size"` // Items per page
+	List     []T   `json:"list"`
+	Total    int64 `json:"total"`
+	Page     int   `json:"page"`
+	PageSize int   `json:"page_size"`
 }
 
 // NewPageResponse creates a paginated response. A nil list becomes an empty

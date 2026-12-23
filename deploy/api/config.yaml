@@ -111,10 +111,10 @@ rate_limit:
   # otherwise every client shares the proxy's address and its one counter.
   enabled: true
   timeout: 200ms     # longest one counter lookup may take; past it the request is let through, so a hanging Redis cannot stall the API
-  auth:              # wallet nonce / login, token refresh: the endpoints open to guessing and flooding
+  auth:              # wallet nonce / login, passkey sign-in, token refresh, /oauth/authorize: endpoints open to guessing and flooding
     requests: 20     # 0 = no limit
     window: 1m
-  api:               # every route under /api/v1, the ones above included
+  api:               # every route under /api/v1 (the ones above included), /mcp and OAuth endpoints
     requests: 600
     window: 1m
 

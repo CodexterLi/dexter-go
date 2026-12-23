@@ -59,21 +59,23 @@ func (h *AuthHandler) GetWalletNonce(c *gin.Context) {
 
 // WalletLogin authenticates a user via wallet signature.
 func (h *AuthHandler) WalletLogin(c *gin.Context) {
+	ctx := c.Request.Context()
+
 	var req authDTO.WalletLoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		logger.Warn("Wallet login validation failed",
+		logger.Ctx(ctx).Warn("Wallet login validation failed",
 			zap.String("error", err.Error()))
 		response.BadRequest(c, validator.FormatValidationError(err))
 		return
 	}
 
-	logger.Info(logger.BuildLogBox("API Request: WalletLogin", map[string]any{
+	logger.Ctx(ctx).Info(logger.BuildLogBox("API Request: WalletLogin", map[string]any{
 		"wallet_address": req.WalletAddress,
 	}))
 
-	u, tokens, err := h.walletLogin.Login(c.Request.Context(), req.WalletAddress, req.Signature, req.Message)
+	u, tokens, err := h.walletLogin.Login(ctx, req.WalletAddress, req.Signature, req.Message)
 	if err != nil {
-		logger.Error(logger.BuildLogBox("API Response: WalletLogin", map[string]any{
+		logger.Ctx(ctx).Error(logger.BuildLogBox("API Response: WalletLogin", map[string]any{
 			"error":          err,
 			"wallet_address": req.WalletAddress,
 		}, logger.WithLogBoxStatus(false)))
@@ -81,15 +83,13 @@ func (h *AuthHandler) WalletLogin(c *gin.Context) {
 		return
 	}
 
-	// Set HTTPOnly cookies
 	h.cookies.Set(c, tokens)
 
-	logger.Info(logger.BuildLogBox("API Response: WalletLogin", map[string]any{
+	logger.Ctx(ctx).Info(logger.BuildLogBox("API Response: WalletLogin", map[string]any{
 		"user_id":        u.ID,
 		"wallet_address": u.WalletAddress,
 	}, logger.WithLogBoxStatus(true)))
 
-	// Build the login response
 	var loginResp authDTO.LoginResponse
 	loginResp.User.ID = u.ID.String()
 	loginResp.User.WalletAddress = u.WalletAddress

@@ -7,8 +7,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// ============ Interface definitions ============
-
 // Publisher publishes messages to streams.
 type Publisher interface {
 	// Publish publishes a message to the given stream.
@@ -40,8 +38,6 @@ type StreamClient interface {
 	GetClient() *redis.Client
 }
 
-// ============ Options ============
-
 // PublishOptions configures message publishing.
 type PublishOptions struct {
 	// MaxLen is the maximum stream length (approximate).
@@ -57,8 +53,6 @@ func DefaultPublishOptions() *PublishOptions {
 		ID:     "*",
 	}
 }
-
-// ============ Message types ============
 
 // Message is a generic stream message.
 type Message struct {

@@ -48,25 +48,19 @@ func NewApp(
 	deps *Dependencies,
 	r *gin.Engine,
 ) *App {
-	// Initialize the logger
 	if err := logger.Init(cfg.Log.Level, cfg.Log.Format); err != nil {
 		logger.Fatal("Failed to initialize logger", zap.Error(err))
 	}
 
-	// Disable Gin's default log output (route registration messages)
+	// Suppress Gin's startup route-dump output.
 	gin.DefaultWriter = io.Discard
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
-
-	// Create the HTTP multiplexer
 	mux := http.NewServeMux()
-
-	// WebSocket endpoint (bypasses Gin, handled directly)
 	if deps.WebSocketHandler != nil {
+		// WebSocket bypasses Gin so upgrades run directly on net/http.
 		mux.HandleFunc("/ws", deps.WebSocketHandler.HandleConnection)
 	}
-
-	// All other requests go through Gin, each inside a server span
 	mux.Handle("/", middleware.TraceHandler(telemetryServerName(cfg), r))
 
 	server := &http.Server{
@@ -94,35 +88,27 @@ func NewApp(
 
 // Run starts the HTTP API service.
 func (a *App) Run() error {
-	// Start the WebSocket Hub
 	go a.deps.WebSocketHub.Run(a.wsContext)
-
-	// Start the notification consumer
 	go a.startNotifyConsumer()
 
-	// Start the gRPC server
 	go func() {
 		if err := a.grpcServer.Start(); err != nil {
 			logger.Fatal(fmt.Sprintf("failed to start gRPC server: %v", err))
 		}
 	}()
 
-	// Start the HTTP server
 	go func() {
 		if err := a.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Fatal(fmt.Sprintf("failed to start server: %v", err))
 		}
 	}()
 
-	// Start the optional diagnostics server (pprof)
 	if a.debugServer != nil {
 		go a.serveDebug()
 	}
 
-	// Print startup info
 	printBanner(a.server.Addr, a.config.Server.GRPCPort, a.config.Server.Mode)
 
-	// Wait for an interrupt signal
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
@@ -150,7 +136,7 @@ func (a *App) startNotifyConsumer() {
 	err := a.deps.NotifyConsumer.Start(a.wsContext, func(n *messaging.Message) {
 		a.deps.WebSocketHub.SendToChannel(n.Channel, n.Type, n.Data)
 	})
-	if err != nil && err != context.Canceled {
+	if err != nil && !errors.Is(err, context.Canceled) {
 		logger.Error("Notification consumer error", zap.Error(err))
 	}
 }
@@ -160,41 +146,34 @@ func (a *App) Shutdown() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Stop the WebSocket Hub
 	logger.Info("Stopping WebSocket Hub...")
 	a.wsCancel()
 	logger.Info("WebSocket Hub stopped")
 
-	// Stop the gRPC server
 	a.grpcServer.Stop()
 
-	// Stop the diagnostics server
 	if a.debugServer != nil {
 		if err := a.debugServer.Shutdown(ctx); err != nil {
 			logger.Error("Failed to stop debug server", zap.Error(err))
 		}
 	}
 
-	// Shut down the HTTP server
 	if err := a.server.Shutdown(ctx); err != nil {
 		logger.Error("Server forced to shutdown", zap.Error(err))
 		return err
 	}
 	logger.Info("HTTP Server stopped")
 
-	// Send the spans and metrics still buffered, now that no request is running
+	// Flush telemetry after no request is running so final spans are exported.
 	flushTelemetry(a.shutdownTelemetry)
 
-	// Close the Redis connection
 	if err := a.redis.Close(); err != nil {
 		logger.Error("Failed to close Redis", zap.Error(err))
 	}
 
-	// Close the database connection
 	a.db.Close()
 	logger.Info("Database closed")
 
-	// Flush buffered log entries
 	_ = logger.Sync()
 
 	logger.Info("HTTP API Server exited gracefully")

@@ -64,7 +64,7 @@ func registerTools(server *sdk.Server, services Services, userID uuid.UUID) {
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, _ noInput) (*sdk.CallToolResult, userOutput, error) {
 		u, err := services.Users.GetByID(ctx, userID)
 		if err != nil {
-			return nil, userOutput{}, toolFailed(ToolGetCurrentUser, userID, err)
+			return nil, userOutput{}, toolFailed(ctx, ToolGetCurrentUser, userID, err)
 		}
 		return nil, userOutput{
 			ID:            u.ID.String(),
@@ -81,7 +81,7 @@ func registerTools(server *sdk.Server, services Services, userID uuid.UUID) {
 	}, func(ctx context.Context, _ *sdk.CallToolRequest, _ noInput) (*sdk.CallToolResult, apiKeysOutput, error) {
 		keys, err := services.APIKeys.List(ctx, userID)
 		if err != nil {
-			return nil, apiKeysOutput{}, toolFailed(ToolListAPIKeys, userID, err)
+			return nil, apiKeysOutput{}, toolFailed(ctx, ToolListAPIKeys, userID, err)
 		}
 
 		out := apiKeysOutput{APIKeys: make([]apiKeyOutput, 0, len(keys))}
@@ -106,8 +106,8 @@ func registerTools(server *sdk.Server, services Services, userID uuid.UUID) {
 }
 
 // toolFailed logs why a tool call failed and returns what the agent is told.
-func toolFailed(tool string, userID uuid.UUID, err error) error {
-	logger.Error("MCP tool failed",
+func toolFailed(ctx context.Context, tool string, userID uuid.UUID, err error) error {
+	logger.Ctx(ctx).Error("MCP tool failed",
 		zap.String("tool", tool), zap.Stringer("user_id", userID), zap.Error(err))
 	return errToolFailed
 }

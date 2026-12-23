@@ -2,14 +2,13 @@ package stream
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"strconv"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
-
-// ============ Common field names ============
 
 const (
 	// FieldRetryCount is the retry count field.
@@ -19,8 +18,6 @@ const (
 	// FieldCreatedAt is the creation time field (Unix timestamp).
 	FieldCreatedAt = "created_at"
 )
-
-// ============ Message helpers ============
 
 // GetRetryCount extracts the retry count from a message.
 func GetRetryCount(msg redis.XMessage) int {
@@ -66,8 +63,6 @@ func GetStringField(msg redis.XMessage, field string) string {
 	return ""
 }
 
-// ============ Value copying and serialization ============
-
 // CopyMessageValues copies message values into a new map.
 func CopyMessageValues(msg redis.XMessage) map[string]any {
 	values := make(map[string]any, len(msg.Values))
@@ -76,9 +71,12 @@ func CopyMessageValues(msg redis.XMessage) map[string]any {
 }
 
 // MarshalValues serializes a map to a JSON string.
-func MarshalValues(values map[string]any) string {
-	data, _ := json.Marshal(values)
-	return string(data)
+func MarshalValues(values map[string]any) (string, error) {
+	data, err := json.Marshal(values)
+	if err != nil {
+		return "", fmt.Errorf("marshal stream values: %w", err)
+	}
+	return string(data), nil
 }
 
 // UnmarshalValues deserializes a JSON string into a map.
@@ -87,8 +85,6 @@ func UnmarshalValues(data string) (map[string]any, error) {
 	err := json.Unmarshal([]byte(data), &values)
 	return values, err
 }
-
-// ============ Message building helpers ============
 
 // WithRetry adds retry metadata to message values.
 func WithRetry(values map[string]any, retryCount int, nextRetryAt time.Time) map[string]any {
@@ -102,8 +98,6 @@ func WithTimestamp(values map[string]any) map[string]any {
 	values[FieldCreatedAt] = time.Now().Unix()
 	return values
 }
-
-// ============ Internal helpers ============
 
 func parseToInt(val any) int {
 	switch v := val.(type) {
